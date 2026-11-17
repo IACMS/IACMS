@@ -204,12 +204,32 @@ function validateAndPickTenantConfig(config) {
  */
 export async function listTenants(req, res, next) {
   try {
-    const { isSystemAdmin } = await resolveActorContext(req);
-    if (!isSystemAdmin) {
-      throw new ForbiddenError('Only platform administrators may list all organizations');
+    let where = {};
+    if (req.iamAdminScope) {
+      if (req.iamAdminScope.type !== 'platform') {
+        const orgIds = Array.isArray(req.iamAdminScope.organizationIds) ? req.iamAdminScope.organizationIds : [];
+        let allowedTenantIds = [];
+        if (orgIds.length > 0) {
+          const orgs = await prisma.iamOrganization.findMany({
+            where: { id: { in: orgIds } },
+            select: { externalId: true },
+          });
+          allowedTenantIds = orgs.map((o) => o.externalId).filter(Boolean);
+        }
+        if (req.iamAdminScope.tenantId && !allowedTenantIds.includes(req.iamAdminScope.tenantId)) {
+          allowedTenantIds.push(req.iamAdminScope.tenantId);
+        }
+        where = { id: { in: allowedTenantIds } };
+      }
+    } else {
+      const { actorTenantId, isSystemAdmin } = await resolveActorContext(req);
+      if (!isSystemAdmin) {
+        where = { id: actorTenantId };
+      }
     }
 
     const rows = await prisma.tenant.findMany({
+      where,
       orderBy: { code: 'asc' },
       select: {
         id: true,
@@ -230,11 +250,30 @@ export async function listTenants(req, res, next) {
 export async function getTenant(req, res, next) {
   try {
     const { id } = req.params;
-    const { actorTenantId, isSystemAdmin } = await resolveActorContext(req);
 
-    // Tenant boundary: only system admins may read other tenants.
-    if (!isSystemAdmin && id !== actorTenantId) {
-      throw new NotFoundError('Tenant');
+    if (req.iamAdminScope) {
+      if (req.iamAdminScope.type !== 'platform') {
+        const orgIds = Array.isArray(req.iamAdminScope.organizationIds) ? req.iamAdminScope.organizationIds : [];
+        let allowedTenantIds = [];
+        if (orgIds.length > 0) {
+          const orgs = await prisma.iamOrganization.findMany({
+            where: { id: { in: orgIds } },
+            select: { externalId: true },
+          });
+          allowedTenantIds = orgs.map((o) => o.externalId).filter(Boolean);
+        }
+        if (req.iamAdminScope.tenantId && !allowedTenantIds.includes(req.iamAdminScope.tenantId)) {
+          allowedTenantIds.push(req.iamAdminScope.tenantId);
+        }
+        if (!allowedTenantIds.includes(id)) {
+          throw new NotFoundError('Tenant');
+        }
+      }
+    } else {
+      const { actorTenantId, isSystemAdmin } = await resolveActorContext(req);
+      if (!isSystemAdmin && id !== actorTenantId) {
+        throw new NotFoundError('Tenant');
+      }
     }
 
     const tenant = await prisma.tenant.findUnique({

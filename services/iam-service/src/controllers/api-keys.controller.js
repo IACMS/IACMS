@@ -14,18 +14,45 @@ import { hasValidInternalToken } from '../utils/internalToken.js';
 
 const logger = new Logger('iam-api-keys');
 
-function getCallerContext(req) {
-  const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
+async function getCallerContext(req) {
+  let isPlatform = false;
+  let tenantIds = [];
+
+  if (req.iamAdminScope) {
+    if (req.iamAdminScope.type === 'platform') {
+      isPlatform = true;
+      if (req.query?.tenantId) tenantIds = [String(req.query.tenantId)];
+    } else {
+      const orgIds = Array.isArray(req.iamAdminScope.organizationIds) ? req.iamAdminScope.organizationIds : [];
+      if (orgIds.length > 0) {
+        const orgs = await prisma.iamOrganization.findMany({
+          where: { id: { in: orgIds } },
+          select: { externalId: true },
+        });
+        tenantIds = orgs.map((o) => o.externalId).filter(Boolean);
+      }
+      if (req.iamAdminScope.tenantId && !tenantIds.includes(req.iamAdminScope.tenantId)) {
+        tenantIds.push(req.iamAdminScope.tenantId);
+      }
+      if (!tenantIds.length) {
+        throw new ForbiddenError('Tenant context required to manage API keys');
+      }
+    }
+  } else {
+    const rawTenantId = req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
+    if (!rawTenantId) {
+      throw new ForbiddenError('Tenant context required to manage API keys');
+    }
+    tenantIds = [rawTenantId];
+  }
+
   const userId = req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null) || (req.iamAdminScope ? 'iam-admin' : null);
 
-  if (!tenantId) {
-    throw new ForbiddenError('Tenant context required to manage API keys');
-  }
   if (!userId) {
     throw new ForbiddenError('User authentication required to manage API keys');
   }
 
-  return { tenantId, userId };
+  return { isPlatform, tenantIds, tenantId: tenantIds[0] || null, userId };
 }
 
 const DEFAULT_API_KEY_SCOPES = [
@@ -128,7 +155,11 @@ export async function resolveApiKeyOwnerInternal(req, res, next) {
 
 export async function createApiKey(req, res, next) {
   try {
-    const { tenantId, userId } = getCallerContext(req);
+    const { isPlatform, tenantIds, tenantId: defaultTenantId, userId } = await getCallerContext(req);
+    const targetTenantId = (isPlatform && req.body?.tenantId) ? String(req.body.tenantId) : defaultTenantId;
+    if (!targetTenantId) {
+      throw new ForbiddenError('Tenant context required to create an API key');
+    }
     const { name, scopes = [], expiresAt = null, metadata = null, oauthClientId = null } = req.body ?? {};
 
     if (!name || typeof name !== 'string' || !name.trim()) {
@@ -149,7 +180,7 @@ export async function createApiKey(req, res, next) {
 
     const created = await prisma.apiKey.create({
       data: {
-        tenantId,
+        tenantId: targetTenantId,
         name: name.trim(),
         keyPrefix,
         keyHash,
@@ -176,7 +207,7 @@ export async function createApiKey(req, res, next) {
 
     logger.info('API key created', {
       apiKeyId: created.id,
-      tenantId,
+      tenantId: targetTenantId,
       createdBy: userId,
       keyPrefix,
     });
@@ -185,7 +216,7 @@ export async function createApiKey(req, res, next) {
     const bus = getEventBus();
     if (bus) {
       bus.publish(TOPICS.AUDIT_LOG, {
-        tenantId,
+        tenantId: targetTenantId,
         entityType: 'api_key',
         entityId: created.id,
         action: 'api_key.created',
@@ -213,10 +244,14 @@ export async function createApiKey(req, res, next) {
 
 export async function listApiKeys(req, res, next) {
   try {
-    const { tenantId } = getCallerContext(req);
+    const { isPlatform, tenantIds } = await getCallerContext(req);
+    const tenantFilter = tenantIds.length === 1 ? tenantIds[0] : { in: tenantIds };
+    const where = isPlatform
+      ? (tenantIds.length ? { tenantId: tenantFilter } : {})
+      : { tenantId: tenantFilter };
 
     const keys = await prisma.apiKey.findMany({
-      where: { tenantId },
+      where,
       select: {
         id: true,
         tenantId: true,
@@ -246,10 +281,13 @@ export async function listApiKeys(req, res, next) {
 
 export async function getApiKey(req, res, next) {
   try {
-    const { tenantId } = getCallerContext(req);
+    const { isPlatform, tenantIds } = await getCallerContext(req);
+    const where = isPlatform
+      ? (tenantIds.length ? { id: req.params.id, tenantId: { in: tenantIds } } : { id: req.params.id })
+      : { id: req.params.id, tenantId: { in: tenantIds } };
 
     const apiKey = await prisma.apiKey.findFirst({
-      where: { id: req.params.id, tenantId },
+      where,
       select: {
         id: true,
         tenantId: true,
@@ -278,18 +316,22 @@ export async function getApiKey(req, res, next) {
 
 export async function rotateApiKey(req, res, next) {
   try {
-    const { tenantId, userId } = getCallerContext(req);
+    const { isPlatform, tenantIds, tenantId: defaultTenantId, userId } = await getCallerContext(req);
     const { scopes } = req.body ?? {};
     if (scopes !== undefined) validateRequestedScopes(scopes);
 
-    const existing = await prisma.apiKey.findFirst({
-      where: { id: req.params.id, tenantId },
-    });
+    const where = isPlatform
+      ? (tenantIds.length ? { id: req.params.id, tenantId: { in: tenantIds } } : { id: req.params.id })
+      : { id: req.params.id, tenantId: { in: tenantIds } };
+
+    const existing = await prisma.apiKey.findFirst({ where });
     if (!existing) throw new NotFoundError('API key');
 
     if (existing.revokedAt || !existing.isActive) {
       throw new ValidationError('Cannot rotate a revoked or inactive API key');
     }
+
+    const effectiveTenantId = existing.tenantId || defaultTenantId;
 
     // Generate new secret
     const rawSecret = crypto.randomBytes(24).toString('hex');
@@ -299,13 +341,13 @@ export async function rotateApiKey(req, res, next) {
 
     const created = await prisma.$transaction(async (tx) => {
       const revoked = await tx.apiKey.updateMany({
-        where: { id: existing.id, tenantId, isActive: true, revokedAt: null },
+        where: { id: existing.id, tenantId: effectiveTenantId, isActive: true, revokedAt: null },
         data: { isActive: false, revokedAt: new Date(), revokedBy: userId },
       });
       if (revoked.count !== 1) throw new ValidationError('API key changed while rotation was in progress');
       return tx.apiKey.create({
         data: {
-          tenantId,
+          tenantId: effectiveTenantId,
           name: existing.name,
           keyPrefix,
           keyHash,
@@ -330,7 +372,7 @@ export async function rotateApiKey(req, res, next) {
     logger.info('API key rotated', {
       apiKeyId: created.id,
       rotatedFrom: existing.id,
-      tenantId,
+      tenantId: effectiveTenantId,
       rotatedBy: userId,
       keyPrefix,
     });
@@ -338,7 +380,7 @@ export async function rotateApiKey(req, res, next) {
     const bus = getEventBus();
     if (bus) {
       bus.publish(TOPICS.AUDIT_LOG, {
-        tenantId,
+        tenantId: effectiveTenantId,
         entityType: 'api_key',
       entityId: created.id,
         action: 'api_key.rotated',
@@ -365,12 +407,16 @@ export async function rotateApiKey(req, res, next) {
 
 export async function revokeApiKey(req, res, next) {
   try {
-    const { tenantId, userId } = getCallerContext(req);
+    const { isPlatform, tenantIds, tenantId: defaultTenantId, userId } = await getCallerContext(req);
 
-    const existing = await prisma.apiKey.findFirst({
-      where: { id: req.params.id, tenantId },
-    });
+    const where = isPlatform
+      ? (tenantIds.length ? { id: req.params.id, tenantId: { in: tenantIds } } : { id: req.params.id })
+      : { id: req.params.id, tenantId: { in: tenantIds } };
+
+    const existing = await prisma.apiKey.findFirst({ where });
     if (!existing) throw new NotFoundError('API key');
+
+    const effectiveTenantId = existing.tenantId || defaultTenantId;
 
     await prisma.apiKey.update({
       where: { id: existing.id },
@@ -383,14 +429,14 @@ export async function revokeApiKey(req, res, next) {
 
     logger.info('API key revoked', {
       apiKeyId: existing.id,
-      tenantId,
+      tenantId: effectiveTenantId,
       revokedBy: userId,
     });
 
     const bus = getEventBus();
     if (bus) {
       bus.publish(TOPICS.AUDIT_LOG, {
-        tenantId,
+        tenantId: effectiveTenantId,
         entityType: 'api_key',
         entityId: existing.id,
         action: 'api_key.revoked',

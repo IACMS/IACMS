@@ -3,21 +3,33 @@ import { NotFoundError, ValidationError, ForbiddenError } from '#iam/iamErrors.j
 import { roleSlug, RESERVED_ADMIN_SLUGS, isReservedAdminRole } from '../utils/role-slug.js';
 import { isPlatformAdminRequest, hasValidInternalToken } from '../utils/internalToken.js';
 
-function getRoleCallerContext(req) {
+async function getRoleCallerContext(req) {
   if (req.iamAdminScope) {
     if (req.iamAdminScope.type === 'platform') {
-      return { isPlatformAdmin: true, tenantId: null };
+      return { isPlatformAdmin: true, tenantIds: null, tenantId: null };
     }
-    return { isPlatformAdmin: false, tenantId: req.iamAdminScope.tenantId };
+    const orgIds = Array.isArray(req.iamAdminScope.organizationIds) ? req.iamAdminScope.organizationIds : [];
+    let tenantIds = [];
+    if (orgIds.length > 0) {
+      const orgs = await prisma.iamOrganization.findMany({
+        where: { id: { in: orgIds } },
+        select: { externalId: true },
+      });
+      tenantIds = orgs.map((o) => o.externalId).filter(Boolean);
+    }
+    if (req.iamAdminScope.tenantId && !tenantIds.includes(req.iamAdminScope.tenantId)) {
+      tenantIds.push(req.iamAdminScope.tenantId);
+    }
+    return { isPlatformAdmin: false, tenantIds, tenantId: tenantIds[0] || null };
   }
   const isPlatformAdmin = isPlatformAdminRequest(req);
-  const tenantId = req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
-  return { isPlatformAdmin, tenantId };
+  const rawTenantId = req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
+  return { isPlatformAdmin, tenantIds: rawTenantId ? [rawTenantId] : [], tenantId: rawTenantId };
 }
 
 export async function getRoles(req, res, next) {
   try {
-    const { isPlatformAdmin, tenantId: callerTenantId } = getRoleCallerContext(req);
+    const { isPlatformAdmin, tenantIds } = await getRoleCallerContext(req);
     
     let where = {};
     if (isPlatformAdmin) {
@@ -28,8 +40,9 @@ export async function getRoles(req, res, next) {
     } else {
       // Non-platform admin: getRoles must NEVER list other tenants' roles to a tenant admin.
       // Ignore query tenantId and strictly scope to caller's tenant + global non-platform roles.
+      const tenantClause = tenantIds?.length === 1 ? { tenantId: tenantIds[0] } : { tenantId: { in: tenantIds } };
       where = { 
-        OR: callerTenantId ? [{ tenantId: null }, { tenantId: String(callerTenantId) }] : [{ tenantId: null }],
+        OR: tenantIds?.length ? [{ tenantId: null }, tenantClause] : [{ tenantId: null }],
         rolePermissions: {
           none: {
             permission: {
@@ -65,9 +78,9 @@ export async function getRole(req, res, next) {
     });
     if (!role) throw new NotFoundError('Role');
 
-    const { isPlatformAdmin, tenantId: callerTenantId } = getRoleCallerContext(req);
+    const { isPlatformAdmin, tenantIds } = await getRoleCallerContext(req);
 
-    if (!isPlatformAdmin && role.tenantId && role.tenantId !== callerTenantId) {
+    if (!isPlatformAdmin && role.tenantId && (!tenantIds || !tenantIds.includes(role.tenantId))) {
       throw new NotFoundError('Role');
     }
 
@@ -84,7 +97,7 @@ export async function createRole(req, res, next) {
       throw new ValidationError('Role name is required');
     }
 
-    const { isPlatformAdmin, tenantId: callerTenantId } = getRoleCallerContext(req);
+    const { isPlatformAdmin, tenantId: callerTenantId } = await getRoleCallerContext(req);
     
     const slug = requestedSlug === undefined ? roleSlug(name) : String(requestedSlug).trim();
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
@@ -148,9 +161,9 @@ export async function updateRole(req, res, next) {
     });
     if (!existingRole) throw new NotFoundError('Role');
 
-    const { isPlatformAdmin, tenantId: callerTenantId } = getRoleCallerContext(req);
+    const { isPlatformAdmin, tenantIds } = await getRoleCallerContext(req);
 
-    if (!isPlatformAdmin && existingRole.tenantId && existingRole.tenantId !== callerTenantId) {
+    if (!isPlatformAdmin && existingRole.tenantId && (!tenantIds || !tenantIds.includes(existingRole.tenantId))) {
       throw new NotFoundError('Role');
     }
 
@@ -232,9 +245,9 @@ export async function deleteRole(req, res, next) {
     });
     if (!existingRole) throw new NotFoundError('Role');
 
-    const { isPlatformAdmin, tenantId: callerTenantId } = getRoleCallerContext(req);
+    const { isPlatformAdmin, tenantIds } = await getRoleCallerContext(req);
 
-    if (!isPlatformAdmin && existingRole.tenantId && existingRole.tenantId !== callerTenantId) {
+    if (!isPlatformAdmin && existingRole.tenantId && (!tenantIds || !tenantIds.includes(existingRole.tenantId))) {
       throw new NotFoundError('Role');
     }
 
