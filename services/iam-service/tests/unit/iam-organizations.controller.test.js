@@ -20,7 +20,7 @@ import {
   updateIamOrganizationMember,
   updateIamOrganization,
 } from '../../src/controllers/iam-organizations.controller.js';
-import { NotFoundError, ValidationError } from '../../src/iamErrors.js';
+import { ForbiddenError, NotFoundError, ValidationError } from '../../src/iamErrors.js';
 import { enqueueIdentitySnapshot } from '../../src/identityEvents.js';
 
 describe('IAM organization controller', () => {
@@ -155,5 +155,62 @@ describe('IAM organization controller', () => {
     mockPrisma.iamOrganization.findUnique.mockResolvedValueOnce(null);
     await listIamOrganizationMembers(req, res, next);
     expect(next).toHaveBeenCalledWith(expect.any(NotFoundError));
+  });
+
+  describe('Step 2c.1: externalSystem and externalId platform admin enforcement', () => {
+    it('rejects client admin attempts to create an organization with 403', async () => {
+      req.iamAdminAuthorized = true;
+      req.iamAdminScope = { type: 'organization', organizationIds: [organizationId], tenantId: null };
+      req.body = { name: 'Attempted Org', slug: 'attempted-org', externalSystem: 'iacms', externalId: 'tenant-1' };
+
+      await createIamOrganization(req, res, next);
+
+      expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
+      const error = next.mock.calls[0][0];
+      expect(error.statusCode).toBe(403);
+    });
+
+    it('rejects client admin attempts to set externalSystem or externalId on update with 403', async () => {
+      req.iamAdminAuthorized = true;
+      req.iamAdminScope = { type: 'organization', organizationIds: [organizationId], tenantId: null };
+      req.params = { organizationId };
+      req.body = { name: 'My Org Updated', externalSystem: 'iacms', externalId: 'tenant-1' };
+
+      mockPrisma.iamOrganization.findUnique.mockResolvedValueOnce({ id: organizationId, isActive: true });
+
+      await updateIamOrganization(req, res, next);
+
+      expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
+      const error = next.mock.calls[0][0];
+      expect(error.statusCode).toBe(403);
+      expect(error.message).toMatch(/external organization identifiers/i);
+    });
+
+    it('allows platform admin to update externalSystem and externalId', async () => {
+      req.iamAdminAuthorized = true;
+      req.iamAdminScope = { type: 'platform', organizationIds: null, tenantId: null };
+      req.params = { organizationId };
+      req.body = { externalSystem: 'iacms', externalId: 'tenant-updated' };
+
+      mockPrisma.iamOrganization.findUnique.mockResolvedValueOnce({
+        id: organizationId,
+        isActive: true,
+        externalSystem: null,
+        externalId: null,
+      });
+      mockPrisma.iamOrganization.update.mockResolvedValueOnce({
+        id: organizationId,
+        externalSystem: 'iacms',
+        externalId: 'tenant-updated',
+      });
+
+      await updateIamOrganization(req, res, next);
+
+      expect(mockPrisma.iamOrganization.update).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: organizationId },
+        data: expect.objectContaining({ externalSystem: 'iacms', externalId: 'tenant-updated' }),
+      }));
+      expect(next).not.toHaveBeenCalled();
+    });
   });
 });

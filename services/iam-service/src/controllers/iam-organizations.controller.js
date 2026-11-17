@@ -99,19 +99,23 @@ export async function updateIamOrganization(req, res, next) {
   try {
     const scope = await assertAdminScope(req);
     const id = req.params.organizationId || req.params.id;
+    const { name, slug, isActive, metadata, externalSystem, externalId } = req.body ?? {};
+
     if (scope.type === 'organization') {
       if (!canAccessOrg(scope, id)) {
         throw new ForbiddenError('You can only update your own IAM organization');
       }
-      const { isActive, slug } = req.body ?? {};
       if (isActive !== undefined || slug !== undefined) {
         throw new ForbiddenError('Client administrators cannot modify organization status or slug');
       }
+      if (externalSystem !== undefined || externalId !== undefined) {
+        throw new ForbiddenError('Only platform administrators may set or modify external organization identifiers');
+      }
     }
-    const { name, slug, isActive, metadata } = req.body ?? {};
+
     const existing = await prisma.iamOrganization.findUnique({
       where: { id },
-      select: { id: true, isActive: true, externalSystem: true },
+      select: { id: true, isActive: true, externalSystem: true, externalId: true },
     });
     if (!existing) throw new NotFoundError('IAM organization');
     if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.trim().length > 200)) {
@@ -121,11 +125,28 @@ export async function updateIamOrganization(req, res, next) {
       throw new ValidationError('slug must be lowercase letters, numbers, and single hyphens');
     }
     if (isActive !== undefined && typeof isActive !== 'boolean') throw new ValidationError('isActive must be a boolean');
+
+    if (externalSystem !== undefined || externalId !== undefined) {
+      if (scope.type !== 'platform') {
+        throw new ForbiddenError('Only platform administrators may set or modify external organization identifiers');
+      }
+      const targetExtSystem = externalSystem !== undefined ? externalSystem : existing.externalSystem;
+      const targetExtId = externalId !== undefined ? externalId : existing.externalId;
+      if ((targetExtSystem === null) !== (targetExtId === null)) {
+        throw new ValidationError('externalSystem and externalId must be provided together');
+      }
+      if (targetExtSystem !== null && (typeof targetExtSystem !== 'string' || targetExtSystem.length > 100 || typeof targetExtId !== 'string' || targetExtId.length > 255)) {
+        throw new ValidationError('external organization identifiers are invalid');
+      }
+    }
+
     const data = {
       ...(name !== undefined ? { name: name.trim() } : {}),
       ...(slug !== undefined ? { slug } : {}),
       ...(isActive !== undefined ? { isActive } : {}),
       ...(metadata !== undefined ? { metadata } : {}),
+      ...(externalSystem !== undefined ? { externalSystem } : {}),
+      ...(externalId !== undefined ? { externalId } : {}),
     };
     if (!Object.keys(data).length) throw new ValidationError('At least one organization field is required');
     try {
