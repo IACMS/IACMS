@@ -110,8 +110,8 @@ export async function createRole(req, res, next) {
       throw new ValidationError('A role with this slug already exists');
     }
 
-    if (!isPlatformAdmin && !callerTenantId) {
-      throw new ForbiddenError('Tenant context is required to create a role');
+    if (!isPlatformAdmin && (!callerTenantId || tenantId === null)) {
+      throw new ForbiddenError('Tenant context is required to create a role; no role may be created with tenantId null by a non-platform admin');
     }
 
     const roleData = {
@@ -121,6 +121,10 @@ export async function createRole(req, res, next) {
       tenantId: isPlatformAdmin ? (tenantId || null) : callerTenantId,
       isSystemRole: isPlatformAdmin ? Boolean(isSystemRole) : false,
     };
+
+    if (!isPlatformAdmin && !roleData.tenantId) {
+      throw new ForbiddenError('Tenant context is required to create a role; no role may be created with tenantId null by a non-platform admin');
+    }
 
     if (Array.isArray(permissionIds) && permissionIds.length > 0) {
       if (!isPlatformAdmin) {

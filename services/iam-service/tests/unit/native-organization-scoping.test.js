@@ -14,10 +14,11 @@ const { mockPrisma } = vi.hoisted(() => ({
 
 vi.mock('../../src/config/database.js', () => ({ default: mockPrisma }));
 
-import { getRoles } from '../../src/controllers/role.controller.js';
+import { getRoles, createRole } from '../../src/controllers/role.controller.js';
 import { listApiKeys } from '../../src/controllers/api-keys.controller.js';
 import { listTenants, getTenant } from '../../src/controllers/tenant.controller.js';
 import { getUserRoles } from '../../src/controllers/user-role.controller.js';
+import { ForbiddenError } from '../../src/iamErrors.js';
 
 describe('Step 2c.2: Native organization scoping (no externalId, no legacy tenantId)', () => {
   const nativeOrgId = '11111111-2222-4333-8444-555555555555';
@@ -100,5 +101,16 @@ describe('Step 2c.2: Native organization scoping (no externalId, no legacy tenan
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
       userRoles: expect.any(Array),
     }));
+  });
+
+  it('5. POST /roles rejects client admins of organizations without legacy tenant with 403', async () => {
+    req.body = { name: 'Attempted Native Role', permissionIds: [] };
+
+    await createRole(req, res, next);
+
+    expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
+    const err = next.mock.calls[0][0];
+    expect(err.statusCode).toBe(403);
+    expect(err.message).toMatch(/tenant context is required.*no role may be created with tenantid null/i);
   });
 });
