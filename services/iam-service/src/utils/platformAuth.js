@@ -1,10 +1,11 @@
 import prisma from '../config/database.js';
 import { ForbiddenError, UnauthorizedError, ValidationError } from '#iam/iamErrors.js';
-import { isPlatformAdminRequest } from './internalToken.js';
+import { hasValidInternalToken, isPlatformAdminRequest } from './internalToken.js';
 
 export const PLATFORM_TENANT_CODE = 'ADMIN';
 
 function parseRoleIdsFromHeaders(req) {
+  if (!hasValidInternalToken(req)) return [];
   const raw = req.headers['x-user-roles'];
   if (!raw) return [];
   if (Array.isArray(raw)) return raw.flatMap((s) => String(s).split(',')).map((s) => s.trim()).filter(Boolean);
@@ -12,6 +13,7 @@ function parseRoleIdsFromHeaders(req) {
 }
 
 function parsePermissionsFromHeaders(req) {
+  if (!hasValidInternalToken(req)) return [];
   const raw = req.headers['x-user-permissions'];
   if (!raw) return [];
   if (Array.isArray(raw)) return raw.flatMap((s) => String(s).split(',')).map((s) => s.trim()).filter(Boolean);
@@ -19,16 +21,20 @@ function parsePermissionsFromHeaders(req) {
 }
 
 export async function resolvePlatformActor(req) {
+  const trustedHeader = hasValidInternalToken(req);
   const actorUserId =
-    (req.headers['x-user-id'] && String(req.headers['x-user-id'])) || req.user?.id || null;
+    req.user?.id ||
+    (trustedHeader && req.headers['x-user-id'] ? String(req.headers['x-user-id']) : null);
   const actorTenantId =
-    (req.headers['x-tenant-id'] && String(req.headers['x-tenant-id'])) || req.user?.tenantId || null;
+    req.user?.tenantId ||
+    req.iamAdminScope?.tenantId ||
+    (trustedHeader && req.headers['x-tenant-id'] ? String(req.headers['x-tenant-id']) : null);
 
   if (!actorUserId || !actorTenantId) {
     throw new ValidationError('Tenant ID and User ID are required in headers');
   }
 
-  let isSystemAdmin = isPlatformAdminRequest(req);
+  let isSystemAdmin = req.iamAdminScope?.type === 'platform' || isPlatformAdminRequest(req);
 
   if (!isSystemAdmin) {
     const roleIds = parseRoleIdsFromHeaders(req);
@@ -37,9 +43,9 @@ export async function resolvePlatformActor(req) {
     if (allRoleIds.length) {
       const roles = await prisma.role.findMany({
         where: { id: { in: allRoleIds }, isActive: true },
-        select: { name: true },
+        select: { name: true, slug: true },
       });
-      isSystemAdmin = roles.some((r) => r.name === 'system_admin');
+      isSystemAdmin = roles.some((r) => r.name === 'system_admin' || r.slug === 'system-admin' || r.slug === 'iam-admin');
     }
   }
 

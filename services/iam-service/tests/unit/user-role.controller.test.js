@@ -15,6 +15,15 @@ vi.mock('../../src/config/database.js', () => {
         deleteMany: vi.fn(),
         findMany: vi.fn(),
       },
+      rolePermission: {
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
+      iamOrganization: {
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      iamMembership: {
+        findFirst: vi.fn().mockResolvedValue(null),
+      },
     },
   };
 });
@@ -58,7 +67,7 @@ describe('User Role Controller', () => {
     it('assigns a role successfully', async () => {
       req.body = { userId: 'u-2', roleId: 'role-1' };
       prisma.role.findMany.mockResolvedValue([{ id: 'role-admin', name: 'tenant_admin' }]);
-      prisma.role.findUnique.mockResolvedValue({ id: 'role-1', name: 'user' });
+      prisma.role.findUnique.mockResolvedValue({ id: 'role-1', name: 'user', tenantId: 't-1' });
       prisma.user.findUnique.mockResolvedValue({ id: 'u-2', tenantId: 't-1' });
       prisma.userRole.create.mockResolvedValue({ userId: 'u-2', roleId: 'role-1' });
 
@@ -77,7 +86,7 @@ describe('User Role Controller', () => {
     it('throws ForbiddenError if actor is not an admin', async () => {
       req.body = { userId: 'u-2', roleId: 'role-1' };
       prisma.role.findMany.mockResolvedValue([{ id: 'role-normal', name: 'user' }]);
-      prisma.role.findUnique.mockResolvedValue({ id: 'role-1', name: 'user' });
+      prisma.role.findUnique.mockResolvedValue({ id: 'role-1', name: 'user', tenantId: 't-1' });
 
       await assignRole(req, res, next);
       expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
@@ -88,7 +97,7 @@ describe('User Role Controller', () => {
     it('revokes a role successfully', async () => {
       req.body = { userId: 'u-2', roleId: 'role-1' };
       prisma.role.findMany.mockResolvedValue([{ id: 'role-admin', name: 'tenant_admin' }]);
-      prisma.role.findUnique.mockResolvedValue({ id: 'role-1', name: 'user' });
+      prisma.role.findUnique.mockResolvedValue({ id: 'role-1', name: 'user', tenantId: 't-1' });
       prisma.user.findUnique.mockResolvedValue({ id: 'u-2', tenantId: 't-1' });
 
       await revokeRole(req, res, next);
