@@ -2,8 +2,19 @@ import { getRedisClient } from '../config/redis.config.js';
 
 const memoryStore = new Map();
 
-export function _resetRateLimits() {
+export async function _resetRateLimits() {
   memoryStore.clear();
+  try {
+    const redis = getRedisClient();
+    if (redis && redis.status === 'ready') {
+      const keys = await redis.keys('ratelimit:*');
+      if (keys.length) {
+        await redis.del(...keys);
+      }
+    }
+  } catch {
+    // ignore
+  }
 }
 
 /**
@@ -27,6 +38,15 @@ export function createRateLimiter({
     const key = `ratelimit:${clientKey}`;
     const now = Date.now();
 
+    // Memory tracking ensures consistency even during Redis connection transitions
+    let memEntry = memoryStore.get(key);
+    if (!memEntry || memEntry.resetAt <= now) {
+      memEntry = { count: 1, resetAt: now + windowMs };
+      memoryStore.set(key, memEntry);
+    } else {
+      memEntry.count += 1;
+    }
+
     const redis = getRedisClient();
     if (redis && redis.status === 'ready') {
       try {
@@ -34,7 +54,7 @@ export function createRateLimiter({
         if (count === 1) {
           await redis.pexpire(key, windowMs);
         }
-        if (count > max) {
+        if (count > max || memEntry.count > max) {
           return res.status(429).json({
             error: 'TOO_MANY_REQUESTS',
             message,
@@ -42,19 +62,11 @@ export function createRateLimiter({
         }
         return next();
       } catch (err) {
-        // Fall back to in-memory store
+        // Fall back to memoryStore
       }
     }
 
-    // In-memory fallback
-    const entry = memoryStore.get(key);
-    if (!entry || entry.resetAt <= now) {
-      memoryStore.set(key, { count: 1, resetAt: now + windowMs });
-      return next();
-    }
-
-    entry.count += 1;
-    if (entry.count > max) {
+    if (memEntry.count > max) {
       return res.status(429).json({
         error: 'TOO_MANY_REQUESTS',
         message,
