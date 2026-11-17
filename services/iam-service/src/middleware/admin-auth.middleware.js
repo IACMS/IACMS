@@ -255,7 +255,7 @@ async function authorizeBearerAdmin(req) {
           if (!role || role.isActive === false) return false;
           if (ur.expiresAt && new Date(ur.expiresAt) <= now) return false;
           const slug = role.slug || role.name;
-          return ['system_admin', 'system-admin', 'iam-admin'].includes(slug);
+          return ['system_admin', 'system-admin', 'iam-admin', 'tenant_admin', 'tenant-admin'].includes(slug);
         });
 
         if (activeAdminRoles.length === 0) {

@@ -18,6 +18,7 @@ import apiKeyRoutes from './routes/api-keys.routes.js';
 import internalIdentityRoutes from './routes/internal-identities.routes.js';
 import iamOrganizationRoutes from './routes/iam-organizations.routes.js';
 import iamIdentityRoutes from './routes/iam-identities.routes.js';
+import meRoutes from './routes/me.routes.js';
 import interactionRoutes from './oauth/interaction/interaction.routes.js';
 import socialRoutes from './oauth/social/social.routes.js';
 import Logger from '#iam/iamLogger.js';
@@ -180,6 +181,7 @@ export const ADMIN_SKIP_PATHS = [
   '/oauth/providers',
   '/iam/organizations',
   '/iam/identities',
+  '/iam/me',
 ];
 
 export const ALL_SKIP_PATHS = [
@@ -200,6 +202,7 @@ export const MOUNTED_ROUTE_PREFIXES = [
   { prefix: '/internal/identities', router: internalIdentityRoutes },
   { prefix: '/iam/organizations', router: iamOrganizationRoutes },
   { prefix: '/iam/identities', router: iamIdentityRoutes },
+  { prefix: '/iam/me', router: meRoutes },
 ];
 
 // ── Internal-request guard ────────────────────────────────────────────────────
