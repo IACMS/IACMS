@@ -15,10 +15,12 @@ import { loadUserRoleIdsForUser } from '#iam/iamUserRoles.js';
 import { resolveCanonicalGlobalTenantAdminRole } from '../utils/globalTenantAdminRole.js';
 import { enqueueIdentitySnapshot } from '../identityEvents.js';
 import { syncLegacyTenantMembership } from '../iamMemberships.js';
+import { hasValidInternalToken } from '../utils/internalToken.js';
 
 const logger = new Logger('auth-service');
 
 function parseRoleIdsFromHeaders(req) {
+  if (!hasValidInternalToken(req)) return [];
   const raw = req.headers['x-user-roles'];
   if (!raw) return [];
   if (Array.isArray(raw)) return raw.flatMap((s) => String(s).split(',')).map((s) => s.trim()).filter(Boolean);
@@ -35,7 +37,7 @@ async function assertPlatformAdminRegistrar(req) {
   }
 
   const registrarId =
-    (req.headers['x-user-id'] && String(req.headers['x-user-id'])) || req.user?.id || null;
+    req.user?.id || (hasValidInternalToken(req) && req.headers['x-user-id'] ? String(req.headers['x-user-id']) : null);
   if (!registrarId) {
     throw new UnauthorizedError('Authentication required');
   }
@@ -75,8 +77,12 @@ export async function resolveActorContext(req) {
     return { actorUserId, actorTenantId, roleIds: [], isSystemAdmin, isTenantAdmin };
   }
 
-  const actorUserId = req.user?.id ? String(req.user.id) : (req.headers['x-user-id'] ? String(req.headers['x-user-id']) : null);
-  const actorTenantId = req.user?.tenantId ? String(req.user.tenantId) : (req.headers['x-tenant-id'] ? String(req.headers['x-tenant-id']) : null);
+  const actorUserId = req.user?.id
+    ? String(req.user.id)
+    : (hasValidInternalToken(req) && req.headers['x-user-id'] ? String(req.headers['x-user-id']) : null);
+  const actorTenantId = req.user?.tenantId
+    ? String(req.user.tenantId)
+    : (hasValidInternalToken(req) && req.headers['x-tenant-id'] ? String(req.headers['x-tenant-id']) : null);
   let roleIds = parseRoleIdsFromHeaders(req);
   if (!roleIds.length && Array.isArray(req.user?.roles)) {
     roleIds = req.user.roles;

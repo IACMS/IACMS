@@ -10,12 +10,13 @@ import { ValidationError, NotFoundError, ForbiddenError, UnauthorizedError } fro
 import Logger from '#iam/iamLogger.js';
 import { getEventBus } from '../utils/auth.helpers.js';
 import { TOPICS } from '#iam/iamEventBus.js';
+import { hasValidInternalToken } from '../utils/internalToken.js';
 
 const logger = new Logger('iam-api-keys');
 
 function getCallerContext(req) {
-  const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || req.headers['x-tenant-id'];
-  const userId = req.user?.id || req.headers['x-user-id'] || (req.iamAdminScope ? 'iam-admin' : null);
+  const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
+  const userId = req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null) || (req.iamAdminScope ? 'iam-admin' : null);
 
   if (!tenantId) {
     throw new ForbiddenError('Tenant context required to manage API keys');

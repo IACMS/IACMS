@@ -6,9 +6,11 @@ import {
 } from '#iam/iamErrors.js';
 import { loadUserRoleIdsForUser } from '#iam/iamUserRoles.js';
 import { isReservedAdminRole } from '../utils/role-slug.js';
+import { hasValidInternalToken } from '../utils/internalToken.js';
 
-function parseRoleIdsHeader(headers) {
-  const raw = headers['x-user-roles'];
+function parseRoleIdsHeader(req) {
+  if (!hasValidInternalToken(req)) return [];
+  const raw = req.headers['x-user-roles'];
   if (!raw || typeof raw !== 'string') return [];
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
 }
@@ -52,8 +54,8 @@ async function assertMayManageRoles(actorRoleIds, tenantIdHeader, targetUserId, 
 }
 
 async function actorRoleIdsFromRequest(req) {
-  let ids = parseRoleIdsHeader(req.headers);
-  const actorUserId = req.headers['x-user-id'] || req.user?.id;
+  let ids = parseRoleIdsHeader(req);
+  const actorUserId = req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null);
   if ((!ids || !ids.length) && actorUserId) {
     ids = await loadUserRoleIdsForUser(prisma, actorUserId);
   }
@@ -62,7 +64,7 @@ async function actorRoleIdsFromRequest(req) {
 
 export async function assignRole(req, res, next) {
   try {
-    const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || req.headers['x-tenant-id'];
+    const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
     const actorRoleIds = await actorRoleIdsFromRequest(req);
     const { userId, roleId, assignedBy, expiresAt } = req.body;
 
@@ -79,7 +81,7 @@ export async function assignRole(req, res, next) {
       data: {
         userId,
         roleId,
-        assignedBy: assignedBy || req.headers['x-user-id'] || req.user?.id || 'admin',
+        assignedBy: assignedBy || req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null) || 'admin',
         expiresAt,
       },
       include: { role: true },
@@ -92,7 +94,7 @@ export async function assignRole(req, res, next) {
 
 export async function revokeRole(req, res, next) {
   try {
-    const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || req.headers['x-tenant-id'];
+    const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
     const actorRoleIds = await actorRoleIdsFromRequest(req);
     const { userId, roleId } = req.body;
 
@@ -116,7 +118,7 @@ export async function revokeRole(req, res, next) {
 
 export async function getUserRoles(req, res, next) {
   try {
-    const tenantId = req.headers['x-tenant-id'] || req.user?.tenantId;
+    const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
     const actorRoleIds = await actorRoleIdsFromRequest(req);
     const actorRoles = await prisma.role.findMany({
       where: { id: { in: actorRoleIds }, isActive: true },
@@ -124,7 +126,7 @@ export async function getUserRoles(req, res, next) {
     const actorIsSystem = actorRoles.some((r) => r.name === 'system_admin');
     const actorIsTenantAdmin = actorRoles.some((r) => r.name === 'tenant_admin');
     const targetUserId = req.params.userId;
-    const actorUserId = req.headers['x-user-id'] || req.user?.id;
+    const actorUserId = req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null);
 
     if (!actorIsSystem && !actorIsTenantAdmin && actorUserId !== targetUserId) {
       throw new ForbiddenError('Only administrators may view user roles');

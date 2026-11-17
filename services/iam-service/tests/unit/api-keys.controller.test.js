@@ -10,6 +10,7 @@ import {
   resolveApiKeyOwnerInternal,
 } from '../../src/controllers/api-keys.controller.js';
 import prisma from '../../src/config/database.js';
+import { ForbiddenError } from '#iam/iamErrors.js';
 
 vi.mock('../../src/config/database.js', () => ({
   default: {
@@ -39,7 +40,12 @@ describe('api-keys.controller unit tests', () => {
       params: {},
       query: {},
       body: {},
+      user: {
+        id: 'user-admin-1',
+        tenantId: 'tenant-test-1',
+      },
       headers: {
+        'x-internal-service-token': 'iacms-internal-service-token-dev',
         'x-tenant-id': 'tenant-test-1',
         'x-user-id': 'user-admin-1',
       },
@@ -232,6 +238,22 @@ describe('api-keys.controller unit tests', () => {
         },
       });
       expect(res.json).toHaveBeenCalledWith({ message: 'API key revoked successfully.' });
+    });
+  });
+
+  describe('header trust and internal token enforcement', () => {
+    it('rejects raw x-tenant-id header when internal token is missing and req.user is absent', async () => {
+      req.user = null;
+      req.headers = {
+        'x-tenant-id': 'tenant-forged',
+        'x-user-id': 'forged-user',
+      };
+      req.body = { name: 'Forged Key', scopes: ['cases:read'] };
+
+      await createApiKey(req, res, next);
+
+      expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
+      expect(prisma.apiKey.create).not.toHaveBeenCalled();
     });
   });
 

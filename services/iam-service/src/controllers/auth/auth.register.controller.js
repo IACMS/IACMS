@@ -9,6 +9,7 @@ import { withAuditClient } from '../../utils/audit.helpers.js';
 import { validateRegisterRequest, validateCreateUserRequest } from '../../utils/validators.js';
 import { enqueueIdentitySnapshot } from '../../identityEvents.js';
 import { syncLegacyTenantMembership } from '../../iamMemberships.js';
+import { hasValidInternalToken } from '../../utils/internalToken.js';
 
 const logger = new Logger('auth-service');
 
@@ -234,7 +235,7 @@ export async function createUser(req, res, next) {
     if (req.body?.roleId != null) {
       throw new ValidationError('Role assignments belong to the calling application, not IAM');
     }
-    const actorTenantId = req.headers['x-tenant-id'] || req.user?.tenantId;
+    const actorTenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
     const { email, firstName, lastName, username, tenantCode, tenantId } = validateCreateUserRequest(
       req.body,
       actorTenantId,
@@ -287,6 +288,8 @@ export async function createUser(req, res, next) {
       return created;
     });
 
+    const actorUserId = req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null);
+
     const bus = getEventBus();
     if (bus) {
       bus.publish(TOPICS.USER_CREATED, {
@@ -298,7 +301,7 @@ export async function createUser(req, res, next) {
         tenantCode: tenant.code,
         temporaryPassword,
         source: 'admin',
-        createdBy: req.headers['x-user-id'] || null,
+        createdBy: actorUserId || null,
       }).catch(err => logger.warn('Failed to publish user.created event', { error: err.message }));
     }
 
@@ -312,7 +315,7 @@ export async function createUser(req, res, next) {
               entityType: 'user',
               entityId: user.id,
               action: 'user_created_by_admin',
-              userId: req.headers['x-user-id'] || null,
+              userId: actorUserId || null,
               oldValues: null,
               newValues: { channel: 'admin_created', roleId: null },
               metadata: {},

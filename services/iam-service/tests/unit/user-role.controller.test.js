@@ -33,7 +33,17 @@ describe('User Role Controller', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     req = {
-      headers: { 'x-tenant-id': 't-1', 'x-user-id': 'u-1', 'x-user-roles': 'role-admin' },
+      user: {
+        id: 'u-1',
+        tenantId: 't-1',
+        roles: ['role-admin'],
+      },
+      headers: {
+        'x-internal-service-token': 'iacms-internal-service-token-dev',
+        'x-tenant-id': 't-1',
+        'x-user-id': 'u-1',
+        'x-user-roles': 'role-admin',
+      },
       body: {},
       params: {},
     };
@@ -156,6 +166,22 @@ describe('User Role Controller', () => {
         userId: 'u-2',
         permission: 'cases:delete',
       });
+    });
+
+    it('rejects forged x-user-roles header when internal token is missing and user is unprivileged', async () => {
+      req.user = { id: 'u-unprivileged', tenantId: 't-1' };
+      req.headers = {
+        'x-user-roles': 'system_admin',
+        'x-user-id': 'u-unprivileged',
+        'x-tenant-id': 't-1',
+      };
+      req.body = { userId: 'u-target', roleId: 'role-1' };
+      prisma.role.findMany.mockResolvedValue([]);
+
+      await assignRole(req, res, next);
+
+      expect(next).toHaveBeenCalledWith(expect.any(ForbiddenError));
+      expect(prisma.userRole.create).not.toHaveBeenCalled();
     });
   });
 });

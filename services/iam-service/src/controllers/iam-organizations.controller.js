@@ -25,7 +25,7 @@ export async function assertAdminScope(req) {
       return { type: 'platform', organizationId: null, tenantId: null };
     }
     if (roles.some(({ name, slug }) => name === 'tenant_admin' || slug === 'tenant-admin')) {
-      const tenantId = req.user?.tenantId || req.headers['x-tenant-id'] || null;
+      const tenantId = req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
       let org = null;
       if (tenantId) {
         org = await prisma.iamOrganization.findFirst({
@@ -33,7 +33,7 @@ export async function assertAdminScope(req) {
           select: { id: true },
         });
       }
-      return { type: 'organization', organizationId: org?.id || null, tenantId };
+      return { type: 'organization', organizationIds: org?.id ? [org.id] : [], tenantId };
     }
   }
   throw new ForbiddenError('Only platform administrators may manage IAM organizations');
