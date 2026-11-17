@@ -30,7 +30,7 @@ export async function resolveUserScopeWhere(req) {
     const conditions = [];
     if (orgIds.length > 0) {
       conditions.push({
-        iamMemberships: {
+        organizationMemberships: {
           some: {
             organizationId: { in: orgIds },
             status: 'active',
