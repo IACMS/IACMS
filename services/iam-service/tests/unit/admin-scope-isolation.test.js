@@ -82,7 +82,7 @@ vi.mock('../../src/config/database.js', () => ({
 }));
 
 import prisma from '../../src/config/database.js';
-import { authenticateAdminRequest } from '../../src/middleware/admin-auth.middleware.js';
+import { authenticateAdminRequest, canAccessOrg } from '../../src/middleware/admin-auth.middleware.js';
 import {
   listClients,
   getClient,
@@ -102,6 +102,7 @@ import {
   updateIamOrganization,
   addIamOrganizationMember,
 } from '../../src/controllers/iam-organizations.controller.js';
+import { listIamIdentities, getIamIdentity } from '../../src/controllers/iam-identities.controller.js';
 import { getRoles, createRole } from '../../src/controllers/role.controller.js';
 import { listApiKeys, revokeApiKey } from '../../src/controllers/api-keys.controller.js';
 
@@ -201,15 +202,17 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
         tenantId: 'tenant-a-id',
       });
       prisma.userApplicationRole.findMany.mockResolvedValue([
-        { role: { slug: 'tenant-admin', name: 'tenant_admin' } },
+        { role: { slug: 'tenant-admin' } },
       ]);
-      prisma.iamMembership.findFirst.mockResolvedValue({
-        id: 'membership-a-1',
-        subjectId: 'user-client-admin-a',
-        organizationId: ORG_A_ID,
-        status: 'active',
-        organization: { id: ORG_A_ID, isActive: true, externalId: TENANT_A_ID },
-      });
+      prisma.iamMembership.findMany.mockResolvedValue([
+        {
+          id: 'membership-a-1',
+          subjectId: 'user-client-admin-a',
+          organizationId: ORG_A_ID,
+          status: 'active',
+          organization: { id: ORG_A_ID, isActive: true, externalId: TENANT_A_ID },
+        },
+      ]);
 
       await authenticateAdminRequest(req, res, next);
 
@@ -217,7 +220,7 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
       expect(req.iamAdminAuthorized).toBe(true);
       expect(req.iamAdminScope).toEqual({
         type: 'organization',
-        organizationId: ORG_A_ID,
+        organizationIds: [ORG_A_ID],
         tenantId: TENANT_A_ID,
       });
     });
@@ -245,9 +248,9 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
         tenantId: null,
       });
       prisma.userApplicationRole.findMany.mockResolvedValue([
-        { role: { slug: 'tenant-admin', name: 'tenant_admin' } },
+        { role: { slug: 'tenant-admin' } },
       ]);
-      prisma.iamMembership.findFirst.mockResolvedValue(null);
+      prisma.iamMembership.findMany.mockResolvedValue([]);
 
       await authenticateAdminRequest(req, res, next);
 
@@ -270,7 +273,7 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
         iamAdminAuthorized: true,
         iamAdminScope: {
           type: 'organization',
-          organizationId: ORG_A_ID,
+          organizationIds: [ORG_A_ID],
           tenantId: TENANT_A_ID,
         },
       };
@@ -289,7 +292,7 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
       expect(prisma.oAuthClient.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
-            OR: [{ iamOrganizationId: ORG_A_ID }, { tenantId: TENANT_A_ID }],
+            OR: [{ iamOrganizationId: { in: [ORG_A_ID] } }, { tenantId: TENANT_A_ID }],
           }),
         })
       );
@@ -397,7 +400,7 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
         iamAdminAuthorized: true,
         iamAdminScope: {
           type: 'organization',
-          organizationId: ORG_A_ID,
+          organizationIds: [ORG_A_ID],
           tenantId: TENANT_A_ID,
         },
       };
@@ -464,7 +467,7 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
         iamAdminAuthorized: true,
         iamAdminScope: {
           type: 'organization',
-          organizationId: ORG_A_ID,
+          organizationIds: [ORG_A_ID],
           tenantId: TENANT_A_ID,
         },
       };
@@ -482,7 +485,7 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
 
       expect(prisma.iamOrganization.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { id: ORG_A_ID },
+          where: { id: { in: [ORG_A_ID] } },
         })
       );
     });
@@ -507,6 +510,68 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
       const err = next.mock.calls[0][0];
       expect(err.statusCode).toBe(403);
     });
+
+    it('canAccessOrg correctly checks scope against target organization', () => {
+      expect(canAccessOrg({ type: 'platform' }, ORG_A_ID)).toBe(true);
+      expect(canAccessOrg({ type: 'organization', organizationIds: [ORG_A_ID] }, ORG_A_ID)).toBe(true);
+      expect(canAccessOrg({ type: 'organization', organizationIds: [ORG_A_ID] }, ORG_B_ID)).toBe(false);
+      expect(canAccessOrg(null, ORG_A_ID)).toBe(false);
+    });
+  });
+
+  describe('4b. Controller scoping: iam-identities isolation', () => {
+    let reqOrgA, res, next;
+
+    beforeEach(() => {
+      reqOrgA = {
+        headers: {},
+        params: {},
+        query: {},
+        body: {},
+        iamAdminAuthorized: true,
+        iamAdminScope: {
+          type: 'organization',
+          organizationIds: [ORG_A_ID],
+          tenantId: TENANT_A_ID,
+        },
+      };
+      res = {
+        status: vi.fn().mockReturnThis(),
+        json: vi.fn(),
+      };
+      next = vi.fn();
+    });
+
+    it('listIamIdentities scopes strictly to active memberships in Org A', async () => {
+      prisma.user.count.mockResolvedValue(0);
+      prisma.user.findMany.mockResolvedValue([]);
+
+      await listIamIdentities(reqOrgA, res, next);
+
+      expect(prisma.user.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            organizationMemberships: {
+              some: {
+                organizationId: { in: [ORG_A_ID] },
+                status: 'active',
+              },
+            },
+          },
+        })
+      );
+    });
+
+    it('getIamIdentity for identity outside Org A returns 404', async () => {
+      reqOrgA.params.id = 'user-outside-org-a';
+      prisma.user.findFirst.mockResolvedValue(null);
+
+      await getIamIdentity(reqOrgA, res, next);
+
+      expect(next).toHaveBeenCalled();
+      const err = next.mock.calls[0][0];
+      expect(err.statusCode).toBe(404);
+    });
   });
 
   describe('5. Controller scoping: role and api-key isolation', () => {
@@ -521,7 +586,7 @@ describe('Phase 2B Step 2: req.iamAdminScope & Multi-Organization Scoping / Isol
         iamAdminAuthorized: true,
         iamAdminScope: {
           type: 'organization',
-          organizationId: ORG_A_ID,
+          organizationIds: [ORG_A_ID],
           tenantId: TENANT_A_ID,
         },
       };

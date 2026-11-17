@@ -2,6 +2,7 @@ import prisma from '../config/database.js';
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '#iam/iamErrors.js';
 import { enqueueIdentitySnapshot } from '../identityEvents.js';
 import { isPlatformAdminRequest } from '../utils/internalToken.js';
+import { canAccessOrg } from '../middleware/admin-auth.middleware.js';
 
 const membershipStatuses = new Set(['active', 'inactive', 'pending', 'suspended']);
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -48,7 +49,8 @@ export async function assertPlatformAdmin(req) {
 export async function listIamOrganizations(req, res, next) {
   try {
     const scope = await assertAdminScope(req);
-    const where = scope.type === 'organization' ? { id: scope.organizationId } : undefined;
+    const orgIds = scope.organizationIds || (scope.organizationId ? [scope.organizationId] : []);
+    const where = scope.type === 'organization' ? { id: { in: orgIds } } : undefined;
     const organizations = await prisma.iamOrganization.findMany({
       ...(where ? { where } : {}),
       select: {
@@ -98,7 +100,7 @@ export async function updateIamOrganization(req, res, next) {
     const scope = await assertAdminScope(req);
     const id = req.params.organizationId || req.params.id;
     if (scope.type === 'organization') {
-      if (scope.organizationId !== id) {
+      if (!canAccessOrg(scope, id)) {
         throw new ForbiddenError('You can only update your own IAM organization');
       }
       const { isActive, slug } = req.body ?? {};
@@ -155,7 +157,7 @@ export async function addIamOrganizationMember(req, res, next) {
   try {
     const scope = await assertAdminScope(req);
     const { organizationId } = req.params;
-    if (scope.type === 'organization' && scope.organizationId !== organizationId) {
+    if (scope.type === 'organization' && !canAccessOrg(scope, organizationId)) {
       throw new ForbiddenError('You can only manage members in your own IAM organization');
     }
     const { subjectId, status = 'active' } = req.body ?? {};
@@ -190,7 +192,7 @@ export async function updateIamOrganizationMember(req, res, next) {
   try {
     const scope = await assertAdminScope(req);
     const { organizationId, subjectId } = req.params;
-    if (scope.type === 'organization' && scope.organizationId !== organizationId) {
+    if (scope.type === 'organization' && !canAccessOrg(scope, organizationId)) {
       throw new ForbiddenError('You can only manage members in your own IAM organization');
     }
     const { status } = req.body ?? {};
@@ -223,7 +225,7 @@ export async function listIamOrganizationMembers(req, res, next) {
   try {
     const scope = await assertAdminScope(req);
     const { organizationId } = req.params;
-    if (scope.type === 'organization' && scope.organizationId !== organizationId) {
+    if (scope.type === 'organization' && !canAccessOrg(scope, organizationId)) {
       throw new ForbiddenError('You can only view members in your own IAM organization');
     }
     if (!UUID_PATTERN.test(organizationId)) throw new ValidationError('organizationId must be a UUID');

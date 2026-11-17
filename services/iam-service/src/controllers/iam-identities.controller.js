@@ -1,11 +1,121 @@
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import prisma from '../config/database.js';
-import { ConflictError, ForbiddenError, ValidationError } from '#iam/iamErrors.js';
-import { assertPlatformAdmin } from './iam-organizations.controller.js';
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from '#iam/iamErrors.js';
+import { assertPlatformAdmin, assertAdminScope } from './iam-organizations.controller.js';
 import { enqueueIdentitySnapshot } from '../identityEvents.js';
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** List identities with organization-level scoping for client admins. */
+export async function listIamIdentities(req, res, next) {
+  try {
+    const scope = await assertAdminScope(req);
+    let where = {};
+    if (scope.type === 'organization') {
+      where = {
+        organizationMemberships: {
+          some: {
+            organizationId: { in: scope.organizationIds || [] },
+            status: 'active',
+          },
+        },
+      };
+    }
+
+    const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
+    const limit = Math.max(1, Math.min(100, parseInt(req.query?.limit, 10) || 50));
+    const skip = (page - 1) * limit;
+
+    const [total, users] = await Promise.all([
+      prisma.user.count({ where }),
+      prisma.user.findMany({
+        where,
+        take: limit,
+        skip,
+        select: {
+          id: true,
+          email: true,
+          username: true,
+          firstName: true,
+          lastName: true,
+          isActive: true,
+          isEmailVerified: true,
+          createdAt: true,
+          organizationMemberships: {
+            where: scope.type === 'organization' ? { organizationId: { in: scope.organizationIds || [] } } : undefined,
+            select: {
+              organizationId: true,
+              status: true,
+              organization: { select: { id: true, name: true, slug: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    return res.json({
+      identities: users,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** Get a single identity with organization-level scoping for client admins. */
+export async function getIamIdentity(req, res, next) {
+  try {
+    const scope = await assertAdminScope(req);
+    const { id } = req.params;
+
+    let where = { id };
+    if (scope.type === 'organization') {
+      where = {
+        id,
+        organizationMemberships: {
+          some: {
+            organizationId: { in: scope.organizationIds || [] },
+            status: 'active',
+          },
+        },
+      };
+    }
+
+    const user = await prisma.user.findFirst({
+      where,
+      select: {
+        id: true,
+        email: true,
+        username: true,
+        firstName: true,
+        lastName: true,
+        isActive: true,
+        isEmailVerified: true,
+        createdAt: true,
+        organizationMemberships: {
+          where: scope.type === 'organization' ? { organizationId: { in: scope.organizationIds || [] } } : undefined,
+          select: {
+            organizationId: true,
+            status: true,
+            organization: { select: { id: true, name: true, slug: true } },
+          },
+        },
+      },
+    });
+
+    if (!user) throw new NotFoundError('Identity');
+    return res.json({ identity: user });
+  } catch (error) {
+    next(error);
+  }
+}
 
 /** Create a credential-bearing identity that has no legacy IACMS tenant. */
 export async function createIamIdentity(req, res, next) {

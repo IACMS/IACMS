@@ -25,6 +25,15 @@ function timingSafeSecretMatch(actual, expected) {
   return actualBytes.length === expectedBytes.length && crypto.timingSafeEqual(actualBytes, expectedBytes);
 }
 
+export function canAccessOrg(scope, orgId) {
+  if (!scope || !orgId) return false;
+  if (scope.type === 'platform') return true;
+  if (scope.type === 'organization' && Array.isArray(scope.organizationIds)) {
+    return scope.organizationIds.includes(orgId);
+  }
+  return false;
+}
+
 async function authorizeGatewayAdmin(req) {
   const identity = await resolveGatewayIdentity(prisma, req);
   if (!identity) throw new UnauthorizedError('A valid gateway identity is required');
@@ -102,12 +111,12 @@ async function authorizeOidcAdmin(req) {
     include: { role: { select: { slug: true, name: true } } },
   });
 
-  const appRoleSlugs = assignments.map((a) => a.role?.slug || a.role?.name);
+  const appRoleSlugs = assignments.map((a) => a.role?.slug).filter(Boolean);
   const isPlatformAdmin = appRoleSlugs.some((slug) =>
-    ['system-admin', 'iam-admin', 'system_admin'].includes(slug),
+    ['system-admin', 'iam-admin'].includes(slug),
   );
   const isClientAdmin = appRoleSlugs.some((slug) =>
-    ['tenant-admin', 'tenant_admin'].includes(slug),
+    ['tenant-admin'].includes(slug),
   );
 
   if (!isPlatformAdmin && !isClientAdmin) {
@@ -118,45 +127,52 @@ async function authorizeOidcAdmin(req) {
   if (isPlatformAdmin) {
     adminScope = {
       type: 'platform',
-      organizationId: null,
-      tenantId: user.tenantId || null,
+      organizationIds: null,
+      tenantId: null,
     };
   } else {
-    // Client admin (tenant-admin / tenant_admin): derive organization scope
-    let membership = null;
-    if (client.iamOrganizationId) {
-      membership = await prisma.iamMembership.findFirst({
+    // Client admin (tenant-admin): derive organization scope
+    const memberships = await prisma.iamMembership.findMany({
+      where: {
+        subjectId: payload.sub,
+        status: 'active',
+        organization: { is: { isActive: true } },
+      },
+      select: {
+        organizationId: true,
+        organization: { select: { id: true, externalId: true, externalSystem: true } },
+      },
+    });
+
+    const orgIds = memberships.map((m) => m.organizationId);
+    let linkedTenantId = null;
+
+    if (user.tenantId) {
+      linkedTenantId = user.tenantId;
+      const linkedOrg = await prisma.iamOrganization.findFirst({
         where: {
-          subjectId: payload.sub,
-          organizationId: client.iamOrganizationId,
-          status: 'active',
-          organization: { is: { isActive: true } },
+          externalId: user.tenantId,
+          isActive: true,
         },
-        include: { organization: true },
+        select: { id: true },
       });
-      if (!membership) throw new ForbiddenError('An active IAM administrator organization membership is required');
-    } else {
-      membership = await prisma.iamMembership.findFirst({
-        where: {
-          subjectId: payload.sub,
-          status: 'active',
-          organization: { is: { isActive: true } },
-        },
-        include: { organization: true },
-      });
+      if (linkedOrg?.id && !orgIds.includes(linkedOrg.id)) {
+        orgIds.push(linkedOrg.id);
+      }
     }
 
-    const organizationId = client.iamOrganizationId || membership?.organizationId || null;
-    const tenantId = membership?.organization?.externalId || user.tenantId || null;
+    if (client.iamOrganizationId && !orgIds.includes(client.iamOrganizationId)) {
+      throw new ForbiddenError('An active IAM administrator organization membership is required for this client');
+    }
 
-    if (!organizationId && !tenantId) {
-      throw new ForbiddenError('Client administrator must be associated with an active organization or tenant');
+    if (!orgIds.length) {
+      throw new ForbiddenError('Client administrator must be associated with at least one active organization');
     }
 
     adminScope = {
       type: 'organization',
-      organizationId,
-      tenantId,
+      organizationIds: orgIds,
+      tenantId: memberships[0]?.organization?.externalId || linkedTenantId || null,
     };
   }
 
@@ -246,13 +262,34 @@ async function authorizeBearerAdmin(req) {
           throw new ForbiddenError('IAM administrator access is required');
         }
 
-        const roleSlugs = activeAdminRoles.map((ur) => ur.role?.slug || ur.role?.name);
-        const isPlatform = activeAdminRoles.some((ur) =>
-          ['system_admin', 'system-admin', 'iam-admin'].includes(ur.role?.slug || ur.role?.name),
+        const roleSlugs = activeAdminRoles.map((ur) => ur.role?.slug).filter(Boolean);
+        const isPlatform = roleSlugs.some((slug) =>
+          ['system-admin', 'iam-admin'].includes(slug),
         );
+        let orgIds = null;
+        if (!isPlatform) {
+          const memberships = await prisma.iamMembership.findMany({
+            where: {
+              subjectId: user.id,
+              status: 'active',
+              organization: { is: { isActive: true } },
+            },
+            select: { organizationId: true },
+          });
+          orgIds = memberships.map((m) => m.organizationId);
+          if (user.tenantId) {
+            const linkedOrg = await prisma.iamOrganization.findFirst({
+              where: { externalId: user.tenantId, isActive: true },
+              select: { id: true },
+            });
+            if (linkedOrg?.id && !orgIds.includes(linkedOrg.id)) {
+              orgIds.push(linkedOrg.id);
+            }
+          }
+        }
         req.iamAdminScope = isPlatform
-          ? { type: 'platform', organizationId: null, tenantId: user.tenantId }
-          : { type: 'organization', organizationId: null, tenantId: user.tenantId };
+          ? { type: 'platform', organizationIds: null, tenantId: null }
+          : { type: 'organization', organizationIds: orgIds || [], tenantId: user.tenantId };
         req.user = {
           id: user.id,
           tenantId: user.tenantId,

@@ -45,7 +45,8 @@ export async function assertAdminScope(req) {
 export function assertClientInScope(client, adminScope) {
   if (!client) throw new NotFoundError('OAuth client');
   if (adminScope.type === 'platform') return;
-  const matchesOrg = adminScope.organizationId && client.iamOrganizationId === adminScope.organizationId;
+  const orgIds = adminScope.organizationIds || (adminScope.organizationId ? [adminScope.organizationId] : []);
+  const matchesOrg = client.iamOrganizationId && orgIds.includes(client.iamOrganizationId);
   const matchesTenant = adminScope.tenantId && client.tenantId === adminScope.tenantId;
   if (!matchesOrg && !matchesTenant) {
     throw new NotFoundError('OAuth client');
@@ -67,7 +68,8 @@ export async function listClients(req, res, next) {
     let where = {};
     if (adminScope.type === 'organization') {
       const orClauses = [];
-      if (adminScope.organizationId) orClauses.push({ iamOrganizationId: adminScope.organizationId });
+      const orgIds = adminScope.organizationIds || (adminScope.organizationId ? [adminScope.organizationId] : []);
+      if (orgIds.length) orClauses.push({ iamOrganizationId: { in: orgIds } });
       if (adminScope.tenantId) orClauses.push({ tenantId: adminScope.tenantId });
       where = { OR: orClauses.length ? orClauses : [{ id: '00000000-0000-0000-0000-000000000000' }] };
     }
@@ -143,13 +145,18 @@ export async function createClient(req, res, next) {
       if (requestedScopes.includes('iam:admin') || requestedScopes.includes('api_key')) {
         throw new ForbiddenError('Client admins cannot request iam:admin or api_key scopes');
       }
-      effectiveOrgId = adminScope.organizationId;
+      const orgIds = adminScope.organizationIds || (adminScope.organizationId ? [adminScope.organizationId] : []);
+      if (iamOrganizationId && orgIds.includes(iamOrganizationId)) {
+        effectiveOrgId = iamOrganizationId;
+      } else {
+        effectiveOrgId = orgIds[0] || null;
+      }
       effectiveTenantId = adminScope.tenantId;
 
       const existingOrgClients = await prisma.oAuthClient.findMany({
         where: {
           OR: [
-            ...(adminScope.organizationId ? [{ iamOrganizationId: adminScope.organizationId }] : []),
+            ...(orgIds.length ? [{ iamOrganizationId: { in: orgIds } }] : []),
             ...(adminScope.tenantId ? [{ tenantId: adminScope.tenantId }] : []),
           ],
         },
