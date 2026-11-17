@@ -11,7 +11,11 @@ import Logger from '#iam/iamLogger.js';
 
 const logger = new Logger('iam-oauth-providers');
 
-import { isPlatformAdminRequest } from '../utils/internalToken.js';
+import { isPlatformAdminRequest, hasValidInternalToken } from '../utils/internalToken.js';
+
+function getAuditActorId(req) {
+  return req.user?.id || (hasValidInternalToken(req) && req.headers['x-user-id'] ? String(req.headers['x-user-id']) : 'system');
+}
 
 export async function assertAdminScope(req) {
   if (req.iamAdminScope) return req.iamAdminScope;
@@ -127,7 +131,7 @@ export async function createProvider(req, res, next) {
       providerId: created.id,
       provider: created.provider,
       tenantId: created.tenantId,
-      createdBy: req.headers['x-user-id'],
+      createdBy: getAuditActorId(req),
     });
 
     res.status(201).json({ provider: created });
@@ -210,7 +214,7 @@ export async function updateProvider(req, res, next) {
     logger.info('OAuth provider updated', {
       providerId: updated.id,
       provider: updated.provider,
-      updatedBy: req.headers['x-user-id'],
+      updatedBy: getAuditActorId(req),
     });
 
     res.json({ provider: updated });
@@ -235,7 +239,7 @@ export async function deleteProvider(req, res, next) {
     logger.info('OAuth provider deleted', {
       providerId: req.params.id,
       provider: existing.provider,
-      deletedBy: req.headers['x-user-id'],
+      deletedBy: getAuditActorId(req),
     });
 
     res.json({ message: 'OAuth provider deleted.' });

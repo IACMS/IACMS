@@ -14,9 +14,13 @@ import { encryptClientSecret } from '../oauth/client-secret.utils.js';
 import { ValidationError, NotFoundError, ForbiddenError } from '#iam/iamErrors.js';
 import Logger from '#iam/iamLogger.js';
 import { legacyOrganizationSystem } from '../legacyOrganizationSystem.js';
-import { isPlatformAdminRequest } from '../utils/internalToken.js';
+import { isPlatformAdminRequest, hasValidInternalToken } from '../utils/internalToken.js';
 
 const logger = new Logger('iam-oauth-clients');
+
+function getAuditActorId(req) {
+  return req.user?.id || (hasValidInternalToken(req) && req.headers['x-user-id'] ? String(req.headers['x-user-id']) : 'system');
+}
 
 export async function assertAdminScope(req) {
   if (req.iamAdminScope) return req.iamAdminScope;
@@ -253,7 +257,7 @@ export async function createClient(req, res, next) {
       },
     });
 
-    logger.info('OAuth client created', { clientId, name, createdBy: req.headers['x-user-id'] });
+    logger.info('OAuth client created', { clientId, name, createdBy: getAuditActorId(req) });
 
     // Return the plaintext secret ONCE — it cannot be recovered after this
     res.status(201).json({ client, ...(plainSecret ? { clientSecret: plainSecret } : {}) });
@@ -412,7 +416,7 @@ export async function updateClient(req, res, next) {
       },
     });
 
-    logger.info('OAuth client updated', { clientId: existing.clientId, updatedBy: req.headers['x-user-id'] });
+    logger.info('OAuth client updated', { clientId: existing.clientId, updatedBy: getAuditActorId(req) });
     res.json({ client });
   } catch (err) {
     next(err);
@@ -496,7 +500,7 @@ export async function assignClientUserRole(req, res, next) {
     const role = await prisma.role.findUnique({ where: { id: roleId } });
     if (!role) throw new NotFoundError('Role');
 
-    const callerId = req.user?.id || req.headers['x-user-id'] || null;
+    const callerId = req.user?.id || (hasValidInternalToken(req) && req.headers['x-user-id'] ? String(req.headers['x-user-id']) : null);
 
     const assignment = await prisma.userApplicationRole.upsert({
       where: {
@@ -578,7 +582,7 @@ export async function rotateClientSecret(req, res, next) {
       data: { clientSecretCiphertext },
     });
 
-    logger.info('OAuth client secret rotated', { clientId: existing.clientId, rotatedBy: req.headers['x-user-id'] });
+    logger.info('OAuth client secret rotated', { clientId: existing.clientId, rotatedBy: getAuditActorId(req) });
     res.json({ message: 'Client secret rotated.', clientSecret: plainSecret });
   } catch (err) {
     next(err);
@@ -595,7 +599,7 @@ export async function deleteClient(req, res, next) {
     assertClientInScope(existing, adminScope);
 
     await prisma.oAuthClient.delete({ where: { id: req.params.id } });
-    logger.info('OAuth client deleted', { clientId: existing.clientId, deletedBy: req.headers['x-user-id'] });
+    logger.info('OAuth client deleted', { clientId: existing.clientId, deletedBy: getAuditActorId(req) });
     res.json({ message: 'OAuth client deleted.' });
   } catch (err) {
     next(err);
