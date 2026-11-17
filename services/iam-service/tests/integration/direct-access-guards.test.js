@@ -60,4 +60,55 @@ describe('Item 4: Supertest tests against full IAM app with no gateway', () => {
       });
     });
   }
+
+  describe('Step 2c.4: Probing every protected route in /roles, /user-roles, /api-keys, /auth/users, /tenants without a token', () => {
+    const protectedRoutes = [
+      // /roles
+      { method: 'get', path: '/roles' },
+      { method: 'get', path: '/roles/00000000-0000-0000-0000-000000000001' },
+      { method: 'post', path: '/roles' },
+      { method: 'put', path: '/roles/00000000-0000-0000-0000-000000000001' },
+      { method: 'delete', path: '/roles/00000000-0000-0000-0000-000000000001' },
+
+      // /user-roles
+      { method: 'post', path: '/user-roles/assign' },
+      { method: 'post', path: '/user-roles/revoke' },
+      { method: 'get', path: '/user-roles/user/00000000-0000-0000-0000-000000000001' },
+      { method: 'post', path: '/user-roles/check' },
+
+      // /api-keys
+      { method: 'post', path: '/api-keys/validate' },
+      { method: 'post', path: '/api-keys/internal/resolve-owner' },
+      { method: 'get', path: '/api-keys/scopes' },
+      { method: 'get', path: '/api-keys' },
+      { method: 'post', path: '/api-keys' },
+      { method: 'get', path: '/api-keys/00000000-0000-0000-0000-000000000001' },
+      { method: 'post', path: '/api-keys/00000000-0000-0000-0000-000000000001/rotate' },
+      { method: 'post', path: '/api-keys/00000000-0000-0000-0000-000000000001/revoke' },
+      { method: 'delete', path: '/api-keys/00000000-0000-0000-0000-000000000001' },
+
+      // /auth/users
+      { method: 'post', path: '/auth/users/create' },
+      { method: 'get', path: '/auth/users' },
+      { method: 'get', path: '/auth/users/00000000-0000-0000-0000-000000000001' },
+      { method: 'patch', path: '/auth/users/00000000-0000-0000-0000-000000000001' },
+      { method: 'patch', path: '/auth/users/00000000-0000-0000-0000-000000000001/role' },
+      { method: 'patch', path: '/auth/users/00000000-0000-0000-0000-000000000001/deactivate' },
+      { method: 'patch', path: '/auth/users/00000000-0000-0000-0000-000000000001/reactivate' },
+      { method: 'delete', path: '/auth/users/00000000-0000-0000-0000-000000000001' },
+
+      // /tenants
+      { method: 'get', path: '/tenants' },
+      { method: 'get', path: '/tenants/00000000-0000-0000-0000-000000000001' },
+      { method: 'patch', path: '/tenants/00000000-0000-0000-0000-000000000001/config' },
+      { method: 'post', path: '/tenants/00000000-0000-0000-0000-000000000001/logo' },
+    ];
+
+    for (const { method, path } of protectedRoutes) {
+      it(`blocks ${method.toUpperCase()} ${path} without token (returns 401 or 403)`, async () => {
+        const res = await request(app)[method](path);
+        expect([401, 403]).toContain(res.status);
+      });
+    }
+  });
 });
