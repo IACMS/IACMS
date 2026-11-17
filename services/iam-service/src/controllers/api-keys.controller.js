@@ -14,7 +14,7 @@ import { hasValidInternalToken } from '../utils/internalToken.js';
 
 const logger = new Logger('iam-api-keys');
 
-async function getCallerContext(req) {
+async function getCallerContext(req, { allowEmpty = false } = {}) {
   let isPlatform = false;
   let tenantIds = [];
 
@@ -34,16 +34,19 @@ async function getCallerContext(req) {
       if (req.iamAdminScope.tenantId && !tenantIds.includes(req.iamAdminScope.tenantId)) {
         tenantIds.push(req.iamAdminScope.tenantId);
       }
-      if (!tenantIds.length) {
+      if (!tenantIds.length && !allowEmpty) {
         throw new ForbiddenError('Tenant context required to manage API keys');
       }
     }
   } else {
     const rawTenantId = req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
     if (!rawTenantId) {
-      throw new ForbiddenError('Tenant context required to manage API keys');
+      if (!allowEmpty) {
+        throw new ForbiddenError('Tenant context required to manage API keys');
+      }
+    } else {
+      tenantIds = [rawTenantId];
     }
-    tenantIds = [rawTenantId];
   }
 
   const userId = req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null) || (req.iamAdminScope ? 'iam-admin' : null);
@@ -244,7 +247,10 @@ export async function createApiKey(req, res, next) {
 
 export async function listApiKeys(req, res, next) {
   try {
-    const { isPlatform, tenantIds } = await getCallerContext(req);
+    const { isPlatform, tenantIds } = await getCallerContext(req, { allowEmpty: true });
+    if (!isPlatform && (!tenantIds || tenantIds.length === 0)) {
+      return res.json({ apiKeys: [] });
+    }
     const tenantFilter = tenantIds.length === 1 ? tenantIds[0] : { in: tenantIds };
     const where = isPlatform
       ? (tenantIds.length ? { tenantId: tenantFilter } : {})
@@ -281,7 +287,10 @@ export async function listApiKeys(req, res, next) {
 
 export async function getApiKey(req, res, next) {
   try {
-    const { isPlatform, tenantIds } = await getCallerContext(req);
+    const { isPlatform, tenantIds } = await getCallerContext(req, { allowEmpty: true });
+    if (!isPlatform && (!tenantIds || tenantIds.length === 0)) {
+      throw new NotFoundError('API key');
+    }
     const where = isPlatform
       ? (tenantIds.length ? { id: req.params.id, tenantId: { in: tenantIds } } : { id: req.params.id })
       : { id: req.params.id, tenantId: { in: tenantIds } };

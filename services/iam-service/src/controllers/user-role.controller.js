@@ -43,8 +43,23 @@ async function assertMayManageRoles(actorRoleIds, tenantIdHeader, targetUserId, 
   if (!targetUser) throw new NotFoundError('User');
 
   if (!actorIsSystem) {
-    if (!callerTenantId || targetUser.tenantId !== callerTenantId) {
-      throw new ForbiddenError('Cannot manage roles for users outside your tenant');
+    let inScope = false;
+    const orgIds = Array.isArray(req?.iamAdminScope?.organizationIds) ? req.iamAdminScope.organizationIds : [];
+    if (orgIds.length > 0) {
+      const membership = await prisma.iamMembership.findFirst({
+        where: {
+          subjectId: targetUserId,
+          organizationId: { in: orgIds },
+          status: 'active',
+        },
+      });
+      if (membership) inScope = true;
+    }
+    if (!inScope && callerTenantId && targetUser.tenantId === callerTenantId) {
+      inScope = true;
+    }
+    if (!inScope) {
+      throw new ForbiddenError('Cannot manage roles for users outside your organization');
     }
   }
 
@@ -119,23 +134,60 @@ export async function revokeRole(req, res, next) {
 export async function getUserRoles(req, res, next) {
   try {
     const tenantId = req.iamAdminScope?.tenantId || req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
-    const actorRoleIds = await actorRoleIdsFromRequest(req);
-    const actorRoles = await prisma.role.findMany({
-      where: { id: { in: actorRoleIds }, isActive: true },
-    });
-    const actorIsSystem = actorRoles.some((r) => r.name === 'system_admin');
-    const actorIsTenantAdmin = actorRoles.some((r) => r.name === 'tenant_admin');
     const targetUserId = req.params.userId;
     const actorUserId = req.user?.id || (hasValidInternalToken(req) ? req.headers['x-user-id'] : null);
+    let actorIsSystem = false;
+    let actorIsTenantAdmin = false;
+
+    if (req.iamAdminScope) {
+      if (req.iamAdminScope.type === 'platform') {
+        actorIsSystem = true;
+      } else {
+        actorIsTenantAdmin = true;
+      }
+    } else {
+      const actorRoleIds = await actorRoleIdsFromRequest(req);
+      const actorRoles = (await prisma.role.findMany({
+        where: { id: { in: actorRoleIds }, isActive: true },
+      })) || [];
+      actorIsSystem = actorRoles.some((r) => r.name === 'system_admin');
+      actorIsTenantAdmin = actorRoles.some((r) => r.name === 'tenant_admin');
+    }
 
     if (!actorIsSystem && !actorIsTenantAdmin && actorUserId !== targetUserId) {
       throw new ForbiddenError('Only administrators may view user roles');
     }
 
-    const where = {
-      userId: targetUserId,
-      ...(actorIsSystem ? {} : { user: { tenantId } }),
-    };
+    let where;
+    if (req.iamAdminScope) {
+      if (!actorIsSystem && actorUserId !== targetUserId) {
+        let inScope = false;
+        const orgIds = Array.isArray(req.iamAdminScope.organizationIds) ? req.iamAdminScope.organizationIds : [];
+        if (orgIds.length > 0) {
+          const membership = await prisma.iamMembership.findFirst({
+            where: {
+              subjectId: targetUserId,
+              organizationId: { in: orgIds },
+              status: 'active',
+            },
+          });
+          if (membership) inScope = true;
+        }
+        if (!inScope && req.iamAdminScope.tenantId) {
+          const targetUser = await prisma.user.findUnique({ where: { id: targetUserId }, select: { tenantId: true } });
+          if (targetUser && targetUser.tenantId === req.iamAdminScope.tenantId) inScope = true;
+        }
+        if (!inScope) {
+          throw new ForbiddenError('Cannot view roles for users outside your organization');
+        }
+      }
+      where = { userId: targetUserId };
+    } else {
+      where = {
+        userId: targetUserId,
+        ...(actorIsSystem ? {} : { user: { tenantId } }),
+      };
+    }
 
     const userRoles = await prisma.userRole.findMany({
       where,
@@ -149,7 +201,7 @@ export async function getUserRoles(req, res, next) {
         },
       },
     });
-    res.json({ userRoles });
+    res.json({ userRoles: userRoles || [] });
   } catch (error) {
     next(error);
   }
