@@ -11,6 +11,7 @@ import {
 } from '../controllers/tenant.controller.js';
 import { authenticateTokenOptional, authenticateToken } from '../middleware/auth.middleware.js';
 import { authenticateAdminRequest } from '../middleware/admin-auth.middleware.js';
+import { selfRegisterRateLimiter } from '../middleware/rateLimit.middleware.js';
 import { NotFoundError, ForbiddenError } from '#iam/iamErrors.js';
 import multer from 'multer';
 import path from 'path';
@@ -18,8 +19,8 @@ import fs from 'fs';
 
 const router = express.Router();
 
-router.post('/register', authenticateTokenOptional, registerTenant);
-router.post('/self-register', selfRegisterTenant);
+router.post('/register', authenticateAdminRequest, registerTenant);
+router.post('/self-register', selfRegisterRateLimiter, selfRegisterTenant);
 router.get('/validate/:code', validateTenant);
 
 router.get('/', authenticateAdminRequest, listTenants);

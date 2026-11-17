@@ -100,6 +100,7 @@ describe('Item 4: Supertest tests against full IAM app with no gateway', () => {
       // /tenants
       { method: 'get', path: '/tenants' },
       { method: 'get', path: '/tenants/00000000-0000-0000-0000-000000000001' },
+      { method: 'post', path: '/tenants/register' },
       { method: 'patch', path: '/tenants/00000000-0000-0000-0000-000000000001/config' },
       { method: 'post', path: '/tenants/00000000-0000-0000-0000-000000000001/logo' },
     ];
