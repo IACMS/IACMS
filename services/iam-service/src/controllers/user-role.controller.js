@@ -61,10 +61,38 @@ async function assertMayManageRoles(actorRoleIds, tenantIdHeader, targetUserId, 
     if (!inScope) {
       throw new ForbiddenError('Cannot manage roles for users outside your organization');
     }
-  }
 
-  if (isReservedAdminRole(targetRole) && !actorIsSystem) {
-    throw new ForbiddenError('Only system administrators may assign or revoke reserved administrator roles');
+    // Reject platform-only roles for non-platform admins
+    if (isReservedAdminRole(targetRole) || targetRole.isSystemRole || targetRole.name === 'system_admin' || targetRole.slug === 'system-admin' || targetRole.slug === 'iam-admin') {
+      throw new ForbiddenError('Only system administrators may assign or revoke reserved administrator roles');
+    }
+
+    const platformPerm = await prisma.rolePermission.findFirst({
+      where: {
+        roleId: targetRole.id,
+        permission: { resource: 'platform' },
+      },
+    });
+    if (platformPerm) {
+      throw new ForbiddenError('Only system administrators may assign or revoke roles with platform permissions');
+    }
+
+    // Role tenant boundary check: reject a role that belongs to another tenant
+    let allowedTenantIds = [];
+    if (orgIds.length > 0) {
+      const orgs = await prisma.iamOrganization.findMany({
+        where: { id: { in: orgIds } },
+        select: { externalId: true },
+      });
+      allowedTenantIds = orgs.map((o) => o.externalId).filter(Boolean);
+    }
+    if (callerTenantId && !allowedTenantIds.includes(callerTenantId)) {
+      allowedTenantIds.push(callerTenantId);
+    }
+
+    if (targetRole.tenantId !== null && (!allowedTenantIds.length || !allowedTenantIds.includes(targetRole.tenantId))) {
+      throw new ForbiddenError('Cannot assign or revoke a role belonging to another tenant');
+    }
   }
 }
 

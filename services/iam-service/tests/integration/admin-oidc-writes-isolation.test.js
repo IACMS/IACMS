@@ -373,6 +373,23 @@ describe('Step 2c.3: Write-Side Multi-Organization Admin Isolation Integration T
   });
 
   describe('2. User Role Assignment & Revocation', () => {
+    it('Client Admin A gets 403 trying to assign Tenant B role to User of A', async () => {
+      // Client Admin of A tries to assign roleCustomB (belongs to Tenant B) to clientAdminUserA (belongs to Org A) -> 403
+      const crossRoleRes = await request(app)
+        .post('/user-roles/assign')
+        .set('Authorization', `Bearer ${clientAdminAToken}`)
+        .send({ userId: clientAdminUserA.id, roleId: roleCustomB.id });
+      expect(crossRoleRes.status).toBe(403);
+    });
+
+    it('Client Admin A gets 403 trying to assign platform-only role to User of A', async () => {
+      const platformRoleRes = await request(app)
+        .post('/user-roles/assign')
+        .set('Authorization', `Bearer ${clientAdminAToken}`)
+        .send({ userId: clientAdminUserA.id, roleId: roleSystemAdmin.id });
+      expect(platformRoleRes.status).toBe(403);
+    });
+
     it('Client Admin A gets 403 trying to assign a role to user of B; Platform Admin succeeds', async () => {
       // Client Admin A tries to assign role to userB -> 403
       const assignResA = await request(app)
