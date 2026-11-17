@@ -10,6 +10,7 @@ import {
   resolveActorContext,
 } from '../controllers/tenant.controller.js';
 import { authenticateTokenOptional, authenticateToken } from '../middleware/auth.middleware.js';
+import { authenticateAdminRequest } from '../middleware/admin-auth.middleware.js';
 import { NotFoundError, ForbiddenError } from '#iam/iamErrors.js';
 import multer from 'multer';
 import path from 'path';
@@ -21,9 +22,9 @@ router.post('/register', authenticateTokenOptional, registerTenant);
 router.post('/self-register', selfRegisterTenant);
 router.get('/validate/:code', validateTenant);
 
-router.get('/', authenticateToken, listTenants);
-router.get('/:id', authenticateToken, getTenant);
-router.patch('/:id/config', authenticateToken, updateTenantConfig);
+router.get('/', authenticateAdminRequest, listTenants);
+router.get('/:id', authenticateAdminRequest, getTenant);
+router.patch('/:id/config', authenticateAdminRequest, updateTenantConfig);
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -128,7 +129,7 @@ export function handleTenantLogoStorage(req, res, next) {
 
 router.post(
   '/:id/logo',
-  authenticateToken,
+  authenticateAdminRequest,
   authorizeTenantLogoUpload,
   (req, res, next) => {
     upload.single('file')(req, res, (err) => {

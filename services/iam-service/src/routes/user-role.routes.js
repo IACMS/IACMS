@@ -1,10 +1,10 @@
 import express from 'express';
 import { assignRole, revokeRole, getUserRoles, checkPermission } from '../controllers/user-role.controller.js';
-import { authenticateToken } from '../middleware/auth.middleware.js';
+import { authenticateAdminRequest } from '../middleware/admin-auth.middleware.js';
 
 const router = express.Router();
 
-router.use(authenticateToken);
+router.use(authenticateAdminRequest);
 
 router.post('/assign', assignRole);
 router.post('/revoke', revokeRole);

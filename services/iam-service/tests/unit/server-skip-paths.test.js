@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'fs';
 import path from 'path';
+import {
+  ALL_SKIP_PATHS,
+  PUBLIC_SKIP_PATHS,
+  ADMIN_SKIP_PATHS,
+  MOUNTED_ROUTE_PREFIXES,
+} from '../../src/server.js';
 
 describe('Item 1: Server and router authentication hardening', () => {
   const serverPath = path.resolve(process.cwd(), 'src/server.js');
@@ -14,38 +20,45 @@ describe('Item 1: Server and router authentication hardening', () => {
     expect(serverContent).not.toMatch(/allowOAuthBearer:\s*true/);
   });
 
-  it('removes blanket /auth, /roles, /permissions, /api-keys from server.js skipPaths', () => {
-    const serverContent = fs.readFileSync(serverPath, 'utf8');
+  it('exports skip paths and mounts authenticateAdminRequest on admin routes without blanket /auth or /permissions', () => {
+    // Blanket /auth and /permissions must NOT be present in ALL_SKIP_PATHS
+    expect(ALL_SKIP_PATHS).not.toContain('/auth');
+    expect(ALL_SKIP_PATHS).not.toContain('/permissions');
 
-    // Extract the requireInternalRequest skipPaths block
-    const guardMatch = serverContent.match(/requireInternalRequest\(\{([\s\S]*?)\}\)/);
-    expect(guardMatch).not.toBeNull();
-    const guardConfig = guardMatch[1];
+    // Specific public auth routes must be present
+    expect(PUBLIC_SKIP_PATHS).toContain('/auth/login');
+    expect(PUBLIC_SKIP_PATHS).toContain('/auth/refresh');
+    expect(PUBLIC_SKIP_PATHS).toContain('/auth/forgot-password');
+    expect(PUBLIC_SKIP_PATHS).toContain('/auth/reset-password');
+    expect(PUBLIC_SKIP_PATHS).toContain('/auth/social');
 
-    expect(guardConfig).not.toMatch(/['"]\/auth['"]/);
-    expect(guardConfig).not.toMatch(/['"]\/roles['"]/);
-    expect(guardConfig).not.toMatch(/['"]\/permissions['"]/);
-    expect(guardConfig).not.toMatch(/['"]\/api-keys['"]/);
+    // Admin routes must be present in skipPaths for console direct OIDC access
+    expect(ADMIN_SKIP_PATHS).toContain('/roles');
+    expect(ADMIN_SKIP_PATHS).toContain('/user-roles');
+    expect(ADMIN_SKIP_PATHS).toContain('/api-keys');
+    expect(ADMIN_SKIP_PATHS).toContain('/auth/users');
+    expect(ADMIN_SKIP_PATHS).toContain('/tenants');
 
-    // Must include specific public auth routes
-    expect(guardConfig).toContain("'/auth/login'");
-    expect(guardConfig).toContain("'/auth/refresh'");
-    expect(guardConfig).toContain("'/auth/forgot-password'");
-    expect(guardConfig).toContain("'/auth/reset-password'");
-    expect(guardConfig).toContain("'/auth/social'");
+    // Mounted route prefixes must include all core routers
+    const prefixes = MOUNTED_ROUTE_PREFIXES.map((m) => m.prefix);
+    expect(prefixes).toContain('/roles');
+    expect(prefixes).toContain('/user-roles');
+    expect(prefixes).toContain('/api-keys');
+    expect(prefixes).toContain('/tenants');
+    expect(prefixes).toContain('/auth');
   });
 
   it('requires authentication on role, permission, user-role, and tenant routes', () => {
     const roleContent = fs.readFileSync(roleRoutesPath, 'utf8');
-    expect(roleContent).toMatch(/authenticateToken|authenticateAdminRequest/);
+    expect(roleContent).toMatch(/authenticateAdminRequest/);
 
     const permContent = fs.readFileSync(permRoutesPath, 'utf8');
     expect(permContent).toMatch(/authenticateToken|authenticateAdminRequest/);
 
     const userRoleContent = fs.readFileSync(userRoleRoutesPath, 'utf8');
-    expect(userRoleContent).toMatch(/authenticateToken|authenticateAdminRequest/);
+    expect(userRoleContent).toMatch(/authenticateAdminRequest/);
 
     const tenantContent = fs.readFileSync(tenantRoutesPath, 'utf8');
-    expect(tenantContent).toMatch(/router\.get\(\s*['"]\/['"],\s*authenticateToken/);
+    expect(tenantContent).toMatch(/router\.get\(\s*['"]\/['"],\s*authenticateAdminRequest/);
   });
 });

@@ -158,40 +158,61 @@ assertProductionSecrets([
   { name: 'INTERNAL_SERVICE_TOKEN', value: process.env.INTERNAL_SERVICE_TOKEN },
 ]);
 
+// ── Skip paths and route prefixes definitions ────────────────────────────────
+export const PUBLIC_SKIP_PATHS = [
+  '/health',
+  '/favicon.ico',
+  '/auth/login',
+  '/auth/refresh',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/verify-email',
+  '/auth/social',
+];
+
+export const ADMIN_SKIP_PATHS = [
+  '/roles',
+  '/user-roles',
+  '/api-keys',
+  '/auth/users',
+  '/tenants',
+  '/oauth/clients',
+  '/oauth/providers',
+  '/iam/organizations',
+  '/iam/identities',
+];
+
+export const ALL_SKIP_PATHS = [
+  ...PUBLIC_SKIP_PATHS,
+  ...ADMIN_SKIP_PATHS,
+];
+
+export const MOUNTED_ROUTE_PREFIXES = [
+  { prefix: '/auth', router: authRoutes },
+  { prefix: '/tenants', router: tenantRoutes },
+  { prefix: '/platform', router: platformRoutes },
+  { prefix: '/roles', router: roleRoutes },
+  { prefix: '/permissions', router: permissionRoutes },
+  { prefix: '/user-roles', router: userRoleRoutes },
+  { prefix: '/oauth/clients', router: oauthClientRoutes },
+  { prefix: '/oauth/providers', router: oauthProviderRoutes },
+  { prefix: '/api-keys', router: apiKeyRoutes },
+  { prefix: '/internal/identities', router: internalIdentityRoutes },
+  { prefix: '/iam/organizations', router: iamOrganizationRoutes },
+  { prefix: '/iam/identities', router: iamIdentityRoutes },
+];
+
 // ── Internal-request guard ────────────────────────────────────────────────────
-// All requests must originate from the API gateway (carries INTERNAL_SERVICE_TOKEN).
-// The gateway exposes /oauth/.well-known and /oauth/jwks publicly; internally they
-// still travel through the gateway and carry the token.
+// All requests must originate from the API gateway (carries INTERNAL_SERVICE_TOKEN)
+// or be one of the explicitly allowed public or admin-authenticated routes.
 app.use(requireInternalRequest({
-  skipPaths: [
-    '/health',
-    '/favicon.ico',
-    '/auth/login',
-    '/auth/refresh',
-    '/auth/forgot-password',
-    '/auth/reset-password',
-    '/auth/verify-email',
-    '/auth/social',
-    '/oauth/clients',
-    '/oauth/providers',
-    '/iam/organizations',
-    '/iam/identities',
-  ],
+  skipPaths: ALL_SKIP_PATHS,
 }));
 
 // ── Application routes ────────────────────────────────────────────────────────
-app.use('/auth', authRoutes);
-app.use('/tenants', tenantRoutes);
-app.use('/platform', platformRoutes);
-app.use('/roles', roleRoutes);
-app.use('/permissions', permissionRoutes);
-app.use('/user-roles', userRoleRoutes);
-app.use('/oauth/clients', oauthClientRoutes);
-app.use('/oauth/providers', oauthProviderRoutes);
-app.use('/api-keys', apiKeyRoutes);
-app.use('/internal/identities', internalIdentityRoutes);
-app.use('/iam/organizations', iamOrganizationRoutes);
-app.use('/iam/identities', iamIdentityRoutes);
+for (const { prefix, router } of MOUNTED_ROUTE_PREFIXES) {
+  app.use(prefix, router);
+}
 
 // ── Error handler ─────────────────────────────────────────────────────────────
 app.use(errorHandler);
