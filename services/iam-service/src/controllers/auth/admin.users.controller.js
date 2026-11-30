@@ -118,7 +118,7 @@ export async function listUsers(req, res, next) {
 
 /**
  * GET /auth/users/:id
- * Get a single user (must belong to the admin's tenant).
+ * Get a single user (must belong to the admin's tenant, or any if platform admin).
  */
 export async function getUser(req, res, next) {
   try {
