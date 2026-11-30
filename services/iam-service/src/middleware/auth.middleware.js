@@ -5,6 +5,7 @@ import { getRedisClient } from '../config/redis.config.js';
 import prisma from '../config/database.js';
 import { resolveGatewayIdentity } from '#iam/iamGatewayIdentity.js';
 import { loadJwks } from '../oauth/jwks.js';
+import { RESERVED_ADMIN_SLUGS, isReservedAdminRole } from '../utils/role-slug.js';
 
 if (!process.env.JWT_SECRET) {
   throw new Error('[iam-auth-middleware] JWT_SECRET environment variable is required. Generate with: openssl rand -base64 64');
@@ -27,6 +28,45 @@ function getLocalJwks() {
     }
   }
   return localJwks;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const ADMIN_SCOPE_SLUGS = new Set([...RESERVED_ADMIN_SLUGS, 'tenant_admin', 'tenant-admin']);
+
+function adminAudience() {
+  const issuer = process.env.OIDC_ISSUER || 'http://localhost:3001';
+  return process.env.IAM_ADMIN_AUDIENCE || `${issuer.replace(/\/$/, '')}/admin-api`;
+}
+
+/**
+ * Verify an RS256 OIDC access token. Any audience authenticates the subject, but
+ * admin claims only count when the token was issued for the IAM admin API.
+ * Returns null when no signing keys are available; throws on an invalid token.
+ */
+async function verifyOidcAccessToken(token) {
+  const jwks = getLocalJwks();
+  if (!jwks) return null;
+  const { payload } = await jwtVerify(token, jwks, {
+    issuer: process.env.OIDC_ISSUER || 'http://localhost:3001',
+    algorithms: ['RS256'],
+  });
+  if (!payload?.sub) return null;
+
+  const forAdminApi = [].concat(payload.aud ?? []).includes(adminAudience());
+  const scope = typeof payload.scope === 'string' ? payload.scope : '';
+  const isAdmin = forAdminApi && payload.iam_admin === true && scope.split(/\s+/).includes('iam:admin');
+  const roles = Array.isArray(payload.roles) ? payload.roles.map(String) : [];
+  return {
+    forAdminApi,
+    decoded: {
+      id: payload.sub,
+      tenantId: payload.tenant_id || payload.organization_id || null,
+      roles: isAdmin ? roles : roles.filter((role) => !RESERVED_ADMIN_SLUGS.has(role)),
+      scope,
+      iam_admin: isAdmin,
+      email: payload.email || null,
+    },
+  };
 }
 
 /** When false, only JWT Bearer is accepted (stricter — use if auth-service is reachable without the gateway). */
@@ -75,6 +115,8 @@ export async function authenticateToken(req, res, next) {
 
   let decoded = null;
   let isOidc = false;
+  // An OIDC token issued for another application must not exercise IAM admin authority.
+  let canHoldAdminScope = true;
 
   try {
     decoded = jwt.verify(token, getJwtSecret());
@@ -84,24 +126,11 @@ export async function authenticateToken(req, res, next) {
   } catch (hmacErr) {
     // If HMAC verification fails, check if this is an RS256 OIDC Access Token
     try {
-      const jwks = getLocalJwks();
-      if (jwks) {
-        const issuer = process.env.OIDC_ISSUER || 'http://localhost:3001';
-        const { payload } = await jwtVerify(token, jwks, {
-          issuer,
-          algorithms: ['RS256'],
-        });
-        if (payload && payload.sub) {
-          decoded = {
-            id: payload.sub,
-            tenantId: payload.tenant_id || payload.organization_id || null,
-            roles: Array.isArray(payload.roles) ? payload.roles : [],
-            scope: payload.scope || '',
-            iam_admin: payload.iam_admin === true,
-            email: payload.email || null,
-          };
-          isOidc = true;
-        }
+      const oidc = await verifyOidcAccessToken(token);
+      if (oidc) {
+        decoded = oidc.decoded;
+        canHoldAdminScope = oidc.forAdminApi;
+        isOidc = true;
       }
     } catch (oidcErr) {
       return next(new UnauthorizedError('Invalid or expired token'));
@@ -138,7 +167,10 @@ export async function authenticateToken(req, res, next) {
       tenantId: true,
       mustChangePassword: true,
       userRoles: {
-        select: { role: { select: { name: true, slug: true } } },
+        select: {
+          expiresAt: true,
+          role: { select: { id: true, name: true, slug: true, isActive: true } },
+        },
       },
     },
   });
@@ -146,12 +178,25 @@ export async function authenticateToken(req, res, next) {
     return next(new UnauthorizedError('Invalid or expired token'));
   }
 
-  const roleSlugs = (pwdRow.userRoles || []).map((ur) => ur.role?.slug || ur.role?.name).filter(Boolean);
-  const allRoles = [...new Set([...(decoded.roles || []), ...roleSlugs])];
+  // Session-token roles are a snapshot taken at login, so admin roles and role ids
+  // only count while the matching grant is still active in the database.
+  const now = new Date();
+  const grantedRoles = (pwdRow.userRoles || [])
+    .filter((ur) => ur.role && ur.role.isActive !== false && !(ur.expiresAt && new Date(ur.expiresAt) <= now))
+    .map((ur) => ur.role)
+    .filter((role) => canHoldAdminScope || !isReservedAdminRole(role));
+  const grantedIds = new Set(grantedRoles.map((role) => role.id).filter(Boolean));
+  const grantedSlugs = grantedRoles.map((role) => role.slug || role.name).filter(Boolean);
+  const tokenRoles = (decoded.roles || []).map(String).filter((role) => {
+    if (UUID_PATTERN.test(role)) return grantedIds.has(role);
+    // OIDC claims were already filtered by verifyOidcAccessToken.
+    return isOidc || !ADMIN_SCOPE_SLUGS.has(role);
+  });
+  const allRoles = [...new Set([...tokenRoles, ...grantedSlugs])];
   const isPlatformAdmin =
-    decoded.iam_admin === true ||
-    allRoles.some((r) => ['system_admin', 'system-admin', 'iam-admin'].includes(r));
-  const isOrgAdmin = allRoles.some((r) => ['tenant_admin', 'tenant-admin'].includes(r));
+    canHoldAdminScope &&
+    ((isOidc && decoded.iam_admin === true) || allRoles.some((r) => RESERVED_ADMIN_SLUGS.has(r)));
+  const isOrgAdmin = canHoldAdminScope && allRoles.some((r) => ['tenant_admin', 'tenant-admin'].includes(r));
 
   if (isPlatformAdmin) {
     req.iamAdminScope = { type: 'platform', organizationId: null, tenantId: decoded.tenantId || pwdRow.tenantId };
@@ -188,24 +233,8 @@ export async function authenticateTokenOptional(req, res, next) {
     }
   } catch (hmacErr) {
     try {
-      const jwks = getLocalJwks();
-      if (jwks) {
-        const issuer = process.env.OIDC_ISSUER || 'http://localhost:3001';
-        const { payload } = await jwtVerify(token, jwks, {
-          issuer,
-          algorithms: ['RS256'],
-        });
-        if (payload && payload.sub) {
-          decoded = {
-            id: payload.sub,
-            tenantId: payload.tenant_id || payload.organization_id || null,
-            roles: Array.isArray(payload.roles) ? payload.roles : [],
-            scope: payload.scope || '',
-            iam_admin: payload.iam_admin === true,
-            email: payload.email || null,
-          };
-        }
-      }
+      const oidc = await verifyOidcAccessToken(token);
+      if (oidc) decoded = oidc.decoded;
     } catch {
       return next(new UnauthorizedError('Invalid or expired token'));
     }
