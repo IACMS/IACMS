@@ -9,7 +9,7 @@ const stepSchema = z.object({
   isInitial: z.boolean().default(false),
   isFinal: z.boolean().default(false),
   position: z.number().int().default(0),
-  allowedRoleIds: z.array(z.string().uuid()).default([]),
+  allowedRoles: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, 'IAM role key')).default([]),
   requiresAttachment: z.boolean().default(false),
 });
 
@@ -18,7 +18,7 @@ const transitionSchema = z.object({
   toStepKey: z.string().min(1).max(50),
   name: z.string().min(1).max(100),
   description: z.string().max(2000).optional(),
-  allowedRoleIds: z.array(z.string().uuid()).default([]),
+  allowedRoles: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, 'IAM role key')).default([]),
   requiresComment: z.boolean().default(false),
   requiresAttachment: z.boolean().default(false),
   timeLimitType: z.string().default('NONE'),
@@ -86,7 +86,7 @@ export async function execute(data, context) {
           isInitial: stepData.isInitial,
           isFinal: stepData.isFinal,
           position: stepData.position,
-          allowedRoleIds: stepData.allowedRoleIds,
+          allowedRoles: stepData.allowedRoles,
           requiresAttachment: stepData.requiresAttachment,
         }
       });
@@ -108,7 +108,7 @@ export async function execute(data, context) {
           toStepId,
           name: transData.name,
           description: transData.description,
-          allowedRoleIds: transData.allowedRoleIds,
+          allowedRoles: transData.allowedRoles,
           requiresComment: transData.requiresComment,
           requiresAttachment: transData.requiresAttachment,
           timeLimitType: transData.timeLimitType,

@@ -13,7 +13,7 @@ Shape (canonical JSON):
 - `version` (int): immutable published revision number  
 - `status`: `DRAFT` | `PUBLISHED` | `ARCHIVED`  
 - `publishedAt`: ISO8601 string or null when not published  
-- `steps`: array of `{ id, key, name, description|null, isInitial, isFinal, position, allowedRoleIds[] }`  
-- `transitions`: array of `{ id, name, description|null, fromStepId, toStepId, allowedRoleIds[], requiresComment }`
+- `steps`: array of `{ id, key, name, description|null, isInitial, isFinal, position, allowedRoles[] }`  
+- `transitions`: array of `{ id, name, description|null, fromStepId, toStepId, allowedRoles[], requiresComment }`
 
 Ordering: steps sorted ascending by `position` then `key`. Transitions sorted by `fromStepId` then `name`.

@@ -180,8 +180,8 @@ export async function getCaseState(req, res, next) {
     const outgoing = full.transitions.filter((t) => t.fromStepId === caseRow.currentStepId);
     const availableActions = outgoing
       .filter((t) => {
-        if (!t.allowedRoleIds?.length) return true;
-        return t.allowedRoleIds.some((r) => userRoles.includes(r) || roleIds.includes(r));
+        if (!t.allowedRoles?.length) return true;
+        return t.allowedRoles.some((r) => userRoles.includes(r) || roleIds.includes(r));
       })
       .map((t) => {
         const toStep = stepsById.get(t.toStepId);
@@ -190,7 +190,7 @@ export async function getCaseState(req, res, next) {
           name: t.name,
           toStepId: t.toStepId,
           requiresComment: Boolean(t.requiresComment),
-          allowedRoleIds: t.allowedRoleIds || [],
+          allowedRoles: t.allowedRoles || [],
           toStep: toStep
             ? { id: toStep.id, name: toStep.name, key: toStep.key }
             : null,
@@ -208,7 +208,7 @@ export async function getCaseState(req, res, next) {
           isInitial: caseRow.currentStep.isInitial,
           isFinal: caseRow.currentStep.isFinal,
           requiresAttachment: Boolean(caseRow.currentStep.requiresAttachment),
-          allowedRoleIds: caseRow.currentStep.allowedRoleIds || [],
+          allowedRoles: caseRow.currentStep.allowedRoles || [],
         }
       : null;
 

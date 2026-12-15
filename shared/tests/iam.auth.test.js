@@ -52,7 +52,7 @@ function mockRes() {
 }
 
 async function run(mw, headers = {}) {
-  const req = { headers: { ...headers } };
+  const req = { path: '/x', headers: { ...headers } };
   const res = mockRes();
   const next = vi.fn();
   await mw(req, res, next);
@@ -200,5 +200,26 @@ describe('shared/iam department lookup', () => {
     expect(await departmentOf('u2', 't')).toBeNull();
     expect(await departmentOf(null, 't')).toBeNull();
     expect(findUnique).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('shared/iam iamServiceAuth (services)', () => {
+  it('writes identity headers only from the verified token, with the department', async () => {
+    const { iamServiceAuth } = await import('../iam/service.js');
+    const mw = iamServiceAuth({ env: { IAM_ISSUER: issuer, IACMS_API_IDENTIFIER: AUDIENCE }, deps: { departmentOf: async () => 'dept-9' } });
+    const { req, next } = await run(mw, { ...bearer(await sign()), 'x-user-id': 'spoofed', 'x-department-id': 'spoofed', 'x-user-roles': 'admin' });
+    expect(next).toHaveBeenCalledWith();
+    expect(req.headers).toMatchObject({ 'x-user-id': 'user-1', 'x-tenant-id': 'org-1', 'x-department-id': 'dept-9', 'x-user-roles': 'case_manager', 'x-user-permissions': 'cases:read,cases:update' });
+  });
+
+  it('refuses requests without a token, but serves health checks (headers stripped)', async () => {
+    const { iamServiceAuth } = await import('../iam/service.js');
+    const mw = iamServiceAuth({ env: { IAM_ISSUER: issuer, IACMS_API_IDENTIFIER: AUDIENCE } });
+    expect((await run(mw, { 'x-user-id': 'a', 'x-tenant-id': 'b' })).res.statusCode).toBe(401);
+    const req = { path: '/health', headers: { 'x-user-id': 'a' } };
+    const next = vi.fn();
+    mw(req, mockRes(), next);
+    expect(next).toHaveBeenCalled();
+    expect(req.headers['x-user-id']).toBeUndefined();
   });
 });

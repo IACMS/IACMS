@@ -9,10 +9,8 @@ import workflowRoutes from './routes/workflow.routes.js';
 import referralRoutes from './routes/referral.routes.js';
 import Logger from '../../../shared/common/logger.js';
 import { setupSwagger } from '../../../shared/swagger.js';
-import { requireInternalRequest } from '../../../shared/common/requireInternalRequest.js';
-import { createOAuthResourceServer } from '../../../shared/middleware/verifyOAuthToken.js';
-import { assertProductionSecrets } from '../../../shared/utils/validateProductionSecrets.js';
-import './config/database.js';
+import { iamServiceAuth } from '../../../shared/iam/service.js';
+import prisma from './config/database.js';
 
 dotenv.config();
 
@@ -29,28 +27,9 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'case-engine-service', timestamp: new Date().toISOString() });
 });
 
-assertProductionSecrets([
-  { name: 'INTERNAL_SERVICE_TOKEN', value: process.env.INTERNAL_SERVICE_TOKEN },
-]);
-
-app.use(requireInternalRequest({
-  skipPaths: ['/health', '/api-docs'],
-  allowOAuthBearer: true,
-}));
-
-const oauthResourceServer = createOAuthResourceServer({
-  audience: process.env.SERVICE_AUDIENCE || 'https://cases.iacms.gov/api',
-  allowInternalToken: true,
-});
-
-function authenticateCaseEngineRequest(req, res, next) {
-  if (req.headers['x-internal-service-token'] && req.headers['x-internal-service-token'] === process.env.INTERNAL_SERVICE_TOKEN) {
-    return next();
-  }
-  return oauthResourceServer(req, res, next);
-}
-
-app.use(authenticateCaseEngineRequest);
+// Every request carries an IAM access token for the IACMS API (people via the gateway, IACMS services with the
+// backend machine client's token). Identity headers are written from the verified token only.
+app.use(iamServiceAuth({ prisma }));
 
 app.use('/cases', caseRoutes);
 app.use('/assignments', assignmentRoutes);

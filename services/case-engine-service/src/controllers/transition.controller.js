@@ -27,7 +27,7 @@ export async function createTransition(req, res, next) {
     await assertDraft(req.params.id, tenant);
     const {
       name, fromStepId, toStepId, description,
-      allowedRoleIds, requiresComment, requiresAttachment,
+      allowedRoles, requiresComment, requiresAttachment,
     } = req.body;
     if (!name || !fromStepId || !toStepId) {
       throw new ValidationError('name, fromStepId, and toStepId are required');
@@ -39,7 +39,7 @@ export async function createTransition(req, res, next) {
         fromStepId,
         toStepId,
         description,
-        allowedRoleIds: Array.isArray(allowedRoleIds) ? allowedRoleIds : [],
+        allowedRoles: Array.isArray(allowedRoles) ? allowedRoles : [],
         requiresComment: Boolean(requiresComment),
         requiresAttachment: Boolean(requiresAttachment),
       },

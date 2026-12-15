@@ -264,29 +264,29 @@ async function createWorkflow({ tenantId, createdBy, key, name, description, isD
   });
 
   const stepIntake = await prisma.workflowStep.create({
-    data: { workflowId: workflow.id, key: 'intake', name: 'Intake', description: 'Initial report, validation, and intake package.', isInitial: true, isFinal: false, position: 0, allowedRoleIds: [], requiresAttachment: false },
+    data: { workflowId: workflow.id, key: 'intake', name: 'Intake', description: 'Initial report, validation, and intake package.', isInitial: true, isFinal: false, position: 0, allowedRoles: [], requiresAttachment: false },
   });
   const stepAssessment = await prisma.workflowStep.create({
-    data: { workflowId: workflow.id, key: 'assessment', name: 'Assessment', description: 'Assessment and verification activities.', isInitial: false, isFinal: false, position: 1, allowedRoleIds: [], requiresAttachment: false },
+    data: { workflowId: workflow.id, key: 'assessment', name: 'Assessment', description: 'Assessment and verification activities.', isInitial: false, isFinal: false, position: 1, allowedRoles: [], requiresAttachment: false },
   });
   const stepReview = await prisma.workflowStep.create({
-    data: { workflowId: workflow.id, key: 'review', name: 'Supervisor Review', description: 'Decision review (requires evidence/attachment).', isInitial: false, isFinal: false, position: 2, allowedRoleIds: [], requiresAttachment: true },
+    data: { workflowId: workflow.id, key: 'review', name: 'Supervisor Review', description: 'Decision review (requires evidence/attachment).', isInitial: false, isFinal: false, position: 2, allowedRoles: [], requiresAttachment: true },
   });
   const stepAction = await prisma.workflowStep.create({
-    data: { workflowId: workflow.id, key: 'action_plan', name: 'Action Plan', description: 'Execute plan and coordinate partners.', isInitial: false, isFinal: false, position: 3, allowedRoleIds: [], requiresAttachment: false },
+    data: { workflowId: workflow.id, key: 'action_plan', name: 'Action Plan', description: 'Execute plan and coordinate partners.', isInitial: false, isFinal: false, position: 3, allowedRoles: [], requiresAttachment: false },
   });
   const stepClosed = await prisma.workflowStep.create({
-    data: { workflowId: workflow.id, key: 'closed', name: 'Closed', description: 'Closed and archived.', isInitial: false, isFinal: true, position: 4, allowedRoleIds: [], requiresAttachment: false },
+    data: { workflowId: workflow.id, key: 'closed', name: 'Closed', description: 'Closed and archived.', isInitial: false, isFinal: true, position: 4, allowedRoles: [], requiresAttachment: false },
   });
 
   // Use RECOMMENDATION for time limits so actions are clear and actionable without hard-blocking UI transitions
   await prisma.workflowTransition.createMany({
     data: [
-      { workflowId: workflow.id, fromStepId: stepIntake.id, toStepId: stepAssessment.id, name: 'submit_intake', description: 'Submit intake package', allowedRoleIds: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 5, timeLimitUnit: 'DAYS' },
-      { workflowId: workflow.id, fromStepId: stepAssessment.id, toStepId: stepReview.id, name: 'request_review', description: 'Request supervisor review', allowedRoleIds: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 5, timeLimitUnit: 'DAYS' },
-      { workflowId: workflow.id, fromStepId: stepReview.id, toStepId: stepAction.id, name: 'approve_plan', description: 'Approve plan', allowedRoleIds: [], requiresComment: true, timeLimitType: 'NONE', timeLimitAmount: null, timeLimitUnit: null },
-      { workflowId: workflow.id, fromStepId: stepAction.id, toStepId: stepClosed.id, name: 'close_case', description: 'Close case', allowedRoleIds: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 14, timeLimitUnit: 'DAYS' },
-      { workflowId: workflow.id, fromStepId: stepReview.id, toStepId: stepAssessment.id, name: 'return_for_changes', description: 'Return for changes', allowedRoleIds: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 7, timeLimitUnit: 'DAYS' },
+      { workflowId: workflow.id, fromStepId: stepIntake.id, toStepId: stepAssessment.id, name: 'submit_intake', description: 'Submit intake package', allowedRoles: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 5, timeLimitUnit: 'DAYS' },
+      { workflowId: workflow.id, fromStepId: stepAssessment.id, toStepId: stepReview.id, name: 'request_review', description: 'Request supervisor review', allowedRoles: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 5, timeLimitUnit: 'DAYS' },
+      { workflowId: workflow.id, fromStepId: stepReview.id, toStepId: stepAction.id, name: 'approve_plan', description: 'Approve plan', allowedRoles: [], requiresComment: true, timeLimitType: 'NONE', timeLimitAmount: null, timeLimitUnit: null },
+      { workflowId: workflow.id, fromStepId: stepAction.id, toStepId: stepClosed.id, name: 'close_case', description: 'Close case', allowedRoles: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 14, timeLimitUnit: 'DAYS' },
+      { workflowId: workflow.id, fromStepId: stepReview.id, toStepId: stepAssessment.id, name: 'return_for_changes', description: 'Return for changes', allowedRoles: [], requiresComment: true, timeLimitType: 'RECOMMENDATION', timeLimitAmount: 7, timeLimitUnit: 'DAYS' },
     ],
   });
 
@@ -311,7 +311,7 @@ async function createReferralIntakeWorkflow({ tenantId, createdBy }) {
   });
 
   const stepAwaitingAssignment = await prisma.workflowStep.create({
-    data: { workflowId: workflow.id, key: 'awaiting-assignment', name: 'Awaiting Assignment', description: 'Receiving agency must choose a local workflow and assignee before work begins.', isInitial: true, isFinal: false, position: 0, allowedRoleIds: [], requiresAttachment: false },
+    data: { workflowId: workflow.id, key: 'awaiting-assignment', name: 'Awaiting Assignment', description: 'Receiving agency must choose a local workflow and assignee before work begins.', isInitial: true, isFinal: false, position: 0, allowedRoles: [], requiresAttachment: false },
   });
 
   return { workflow, steps: { stepAwaitingAssignment } };
@@ -915,7 +915,7 @@ async function main() {
           isInitial: s.isInitial,
           isFinal: s.isFinal,
           position: s.position,
-          allowedRoleIds: s.allowedRoleIds ?? [],
+          allowedRoles: s.allowedRoles ?? [],
         })),
       },
     },
@@ -929,7 +929,7 @@ async function main() {
       description: t.description,
       fromStepId: t.fromStepId,
       toStepId: t.toStepId,
-      allowedRoleIds: t.allowedRoleIds ?? [],
+      allowedRoles: t.allowedRoles ?? [],
       requiresComment: t.requiresComment ?? false,
       requiresAttachment: false,
     })),

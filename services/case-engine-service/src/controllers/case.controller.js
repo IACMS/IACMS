@@ -214,6 +214,7 @@ export async function getCase(req, res, next) {
     if (!userId) throw new ValidationError('User ID is required in headers');
 
     const case_ = await findCaseForUser(prisma, {
+      permissions: req.headers['x-user-permissions'],
       tenantId: caller,
       userId: String(userId),
       caseId: req.params.id,
@@ -235,7 +236,7 @@ export async function getCase(req, res, next) {
             key: true,
             isInitial: true,
             isFinal: true,
-            allowedRoleIds: true,
+            allowedRoles: true,
             requiresAttachment: true,
           },
         },
@@ -468,6 +469,7 @@ export async function executeTransition(req, res, next) {
 
     // 1. Fetch case with current step
     const case_ = await findCaseForUser(prisma, {
+      permissions: req.headers['x-user-permissions'],
       tenantId,
       userId,
       caseId,
@@ -517,16 +519,16 @@ export async function executeTransition(req, res, next) {
       }
     }
 
-    if (fromStep.allowedRoleIds && fromStep.allowedRoleIds.length > 0) {
-      const allowed = fromStep.allowedRoleIds.some((role) => userRoles.includes(role));
+    if (fromStep.allowedRoles && fromStep.allowedRoles.length > 0) {
+      const allowed = fromStep.allowedRoles.some((role) => userRoles.includes(role));
       if (!allowed) {
         throw new ValidationError('User does not have permission to act on the current workflow step');
       }
     }
 
-    // 5. Validate roles (if transition has allowedRoleIds)
-    if (transition.allowedRoleIds && transition.allowedRoleIds.length > 0) {
-      const hasRole = transition.allowedRoleIds.some(role => userRoles.includes(role));
+    // 5. Validate roles (if transition has allowedRoles)
+    if (transition.allowedRoles && transition.allowedRoles.length > 0) {
+      const hasRole = transition.allowedRoles.some(role => userRoles.includes(role));
       if (!hasRole) throw new ValidationError('User does not have permission to execute this transition');
     }
 
@@ -632,6 +634,7 @@ export async function getCaseState(req, res, next) {
     const userId = req.headers['x-user-id'];
 
     const case_ = await findCaseForUser(prisma, {
+      permissions: req.headers['x-user-permissions'],
       tenantId,
       userId,
       caseId,
@@ -643,7 +646,7 @@ export async function getCaseState(req, res, next) {
             key: true,
             isInitial: true,
             isFinal: true,
-            allowedRoleIds: true,
+            allowedRoles: true,
             requiresAttachment: true,
           },
         },
@@ -664,8 +667,8 @@ export async function getCaseState(req, res, next) {
       // Filter by role
       availableActions = transitions
         .filter(t => {
-          if (!t.allowedRoleIds || t.allowedRoleIds.length === 0) return true;
-          return t.allowedRoleIds.some(role => userRoles.includes(role));
+          if (!t.allowedRoles || t.allowedRoles.length === 0) return true;
+          return t.allowedRoles.some(role => userRoles.includes(role));
         })
         .map((t) => ({ ...t, ...transitionTimingForClient(t, stepEnteredAt) }));
     }

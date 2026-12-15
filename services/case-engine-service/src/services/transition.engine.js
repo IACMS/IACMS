@@ -65,8 +65,8 @@ export async function executeTransition(req, caseId, transitionId) {
     if (ac === 0) throw new ValidationError('Attachment required before this transition');
   }
 
-  if (transition.allowedRoleIds?.length) {
-    const ok = roleIds.some(r => transition.allowedRoleIds.includes(r));
+  if (transition.allowedRoles?.length) {
+    const ok = roleIds.some(r => transition.allowedRoles.includes(r));
     if (!ok) throw new ForbiddenError('Actor role not permitted for this transition');
   }
 

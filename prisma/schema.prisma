@@ -360,7 +360,7 @@ model WorkflowStep {
   isInitial      Boolean  @default(false) @map("is_initial")
   isFinal        Boolean  @default(false) @map("is_final")
   position       Int      @default(0)
-  allowedRoleIds String[] @default([]) @map("allowed_role_ids") @db.Uuid
+  allowedRoles   String[] @default([]) @map("allowed_roles")
   /// Step-level gate (legacy); transitions may also set requiresAttachment.
   requiresAttachment Boolean  @default(false) @map("requires_attachment")
   createdAt      DateTime @default(now()) @map("created_at")
@@ -383,7 +383,7 @@ model WorkflowTransition {
   toStepId           String   @map("to_step_id") @db.Uuid
   name               String
   description        String?  @db.Text
-  allowedRoleIds     String[] @default([]) @map("allowed_role_ids") @db.Uuid
+  allowedRoles       String[] @default([]) @map("allowed_roles")
   requiresComment    Boolean  @default(false) @map("requires_comment")
   requiresAttachment Boolean  @default(false) @map("requires_attachment")
   timeLimitType      String   @default("NONE") @map("time_limit_type")

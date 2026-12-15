@@ -3,3 +3,4 @@ export { createIamAuth, stripIdentityHeaders, hasPermission, hasAnyPermission, b
 export { createServiceTokenSource } from './serviceToken.js';
 export { createDepartmentLookup, attachDepartment } from './directory.js';
 export { createIamClient, syncCatalog, verifyWebhook } from './sdk.js';
+export { iamServiceAuth, identityHeadersFrom } from './service.js';

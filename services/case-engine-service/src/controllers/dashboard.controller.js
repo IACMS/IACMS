@@ -90,7 +90,7 @@ export async function getDashboardTasks(req, res, next) {
     const tenantId = tenantHeader(req);
     const userId = userHeader(req);
     const roleIds = parseRoleIds(req);
-    const isAdmin = await userHasTenantWideCaseAccess(prisma, userId);
+    const isAdmin = userHasTenantWideCaseAccess(req.headers['x-user-permissions']);
 
     const tasks = [];
 
@@ -190,8 +190,8 @@ export async function getDashboardTasks(req, res, next) {
       }
 
       for (const tr of outgoing) {
-        if (tr.allowedRoleIds?.length) {
-          const ok = tr.allowedRoleIds.some((r) => roleIds.includes(r));
+        if (tr.allowedRoles?.length) {
+          const ok = tr.allowedRoles.some((r) => roleIds.includes(r));
           if (!ok) continue;
         }
         const timing = timingForTransition(tr, stepEnteredAt);

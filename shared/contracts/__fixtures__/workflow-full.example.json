@@ -15,7 +15,7 @@
       "isInitial": true,
       "isFinal": false,
       "position": 0,
-      "allowedRoleIds": []
+      "allowedRoles": []
     },
     {
       "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2",
@@ -25,7 +25,7 @@
       "isInitial": false,
       "isFinal": false,
       "position": 1,
-      "allowedRoleIds": []
+      "allowedRoles": []
     },
     {
       "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3",
@@ -35,7 +35,7 @@
       "isInitial": false,
       "isFinal": false,
       "position": 2,
-      "allowedRoleIds": []
+      "allowedRoles": []
     },
     {
       "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4",
@@ -45,7 +45,7 @@
       "isInitial": false,
       "isFinal": true,
       "position": 3,
-      "allowedRoleIds": []
+      "allowedRoles": []
     }
   ],
   "transitions": [
@@ -55,7 +55,7 @@
       "description": null,
       "fromStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1",
       "toStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2",
-      "allowedRoleIds": [],
+      "allowedRoles": [],
       "requiresComment": false
     },
     {
@@ -64,7 +64,7 @@
       "description": null,
       "fromStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2",
       "toStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3",
-      "allowedRoleIds": [],
+      "allowedRoles": [],
       "requiresComment": false
     },
     {
@@ -73,7 +73,7 @@
       "description": null,
       "fromStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2",
       "toStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1",
-      "allowedRoleIds": [],
+      "allowedRoles": [],
       "requiresComment": true
     },
     {
@@ -82,7 +82,7 @@
       "description": null,
       "fromStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3",
       "toStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa4",
-      "allowedRoleIds": [],
+      "allowedRoles": [],
       "requiresComment": false
     },
     {
@@ -91,7 +91,7 @@
       "description": null,
       "fromStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa3",
       "toStepId": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa2",
-      "allowedRoleIds": [],
+      "allowedRoles": [],
       "requiresComment": false
     }
   ]

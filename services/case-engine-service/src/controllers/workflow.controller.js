@@ -47,7 +47,7 @@ function toFullJson(wf) {
       isInitial: s.isInitial,
       isFinal: s.isFinal,
       position: s.position,
-      allowedRoleIds: s.allowedRoleIds,
+      allowedRoles: s.allowedRoles,
     })),
     transitions: transitions.map(t => ({
       id: t.id,
@@ -55,7 +55,7 @@ function toFullJson(wf) {
       description: t.description,
       fromStepId: t.fromStepId,
       toStepId: t.toStepId,
-      allowedRoleIds: t.allowedRoleIds,
+      allowedRoles: t.allowedRoles,
       requiresComment: t.requiresComment,
     })),
   };
@@ -398,7 +398,7 @@ export async function addTransition(req, res, next) {
     if (!workflow) throw new NotFoundError('Workflow');
     if (workflow.status !== 'DRAFT') throw new ValidationError('Only DRAFT workflows can be modified');
 
-    const { name, description, requiresComment, allowedRoleIds } = req.body || {};
+    const { name, description, requiresComment, allowedRoles } = req.body || {};
     if (!name || typeof name !== 'string') {
       throw new ValidationError('name is required');
     }
@@ -423,7 +423,7 @@ export async function addTransition(req, res, next) {
         name: trimmedName,
         description: description ?? undefined,
         requiresComment: Boolean(requiresComment),
-        allowedRoleIds: Array.isArray(allowedRoleIds) ? allowedRoleIds : [],
+        allowedRoles: Array.isArray(allowedRoles) ? allowedRoles : [],
         timeLimitType: tl.timeLimitType,
         timeLimitAmount: tl.timeLimitAmount,
         timeLimitUnit: tl.timeLimitUnit,
@@ -508,7 +508,7 @@ export async function createWorkflowNewVersion(req, res, next) {
             isInitial: s.isInitial,
             isFinal: s.isFinal,
             position: s.position,
-            allowedRoleIds: Array.isArray(s.allowedRoleIds) ? s.allowedRoleIds : [],
+            allowedRoles: Array.isArray(s.allowedRoles) ? s.allowedRoles : [],
           },
         });
         stepMap.set(s.id, row.id);
@@ -525,7 +525,7 @@ export async function createWorkflowNewVersion(req, res, next) {
             toStepId: toId,
             name: t.name,
             description: t.description,
-            allowedRoleIds: Array.isArray(t.allowedRoleIds) ? t.allowedRoleIds : [],
+            allowedRoles: Array.isArray(t.allowedRoles) ? t.allowedRoles : [],
             requiresComment: t.requiresComment,
             timeLimitType: t.timeLimitType ?? 'NONE',
             timeLimitAmount: t.timeLimitAmount ?? null,

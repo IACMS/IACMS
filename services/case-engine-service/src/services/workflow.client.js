@@ -22,7 +22,7 @@ function toFullJson(wf) {
       isInitial: s.isInitial,
       isFinal: s.isFinal,
       position: s.position,
-      allowedRoleIds: s.allowedRoleIds ?? [],
+      allowedRoles: s.allowedRoles ?? [],
     })),
     transitions: transitions.map(t => ({
       id: t.id,
@@ -30,7 +30,7 @@ function toFullJson(wf) {
       description: t.description,
       fromStepId: t.fromStepId,
       toStepId: t.toStepId,
-      allowedRoleIds: t.allowedRoleIds ?? [],
+      allowedRoles: t.allowedRoles ?? [],
       requiresComment: t.requiresComment ?? false,
       timeLimitType: t.timeLimitType ?? 'NONE',
       timeLimitAmount: t.timeLimitAmount ?? null,

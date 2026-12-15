@@ -25,7 +25,7 @@ export async function createStep(req, res, next) {
   try {
     const tenant = tenantId(req);
     await assertDraft(req.params.id, tenant);
-    const { key, name, description, isInitial, isFinal, position, allowedRoleIds } = req.body;
+    const { key, name, description, isInitial, isFinal, position, allowedRoles } = req.body;
     if (!key || !name) throw new ValidationError('key and name are required');
 
     const step = await prisma.workflowStep.create({
@@ -37,7 +37,7 @@ export async function createStep(req, res, next) {
         isInitial: Boolean(isInitial),
         isFinal: Boolean(isFinal),
         position: position ?? 0,
-        allowedRoleIds: Array.isArray(allowedRoleIds) ? allowedRoleIds : [],
+        allowedRoles: Array.isArray(allowedRoles) ? allowedRoles : [],
       },
     });
     await eventBus.publish(TOPICS.AUDIT_LOG, {
@@ -64,7 +64,7 @@ export async function updateStep(req, res, next) {
       where: { id: req.params.stepId, workflowId: req.params.id },
     });
     if (!step) throw new NotFoundError('Step');
-    const { key, name, description, isInitial, isFinal, position, allowedRoleIds } = req.body;
+    const { key, name, description, isInitial, isFinal, position, allowedRoles } = req.body;
     const updated = await prisma.workflowStep.update({
       where: { id: step.id },
       data: {
@@ -74,7 +74,7 @@ export async function updateStep(req, res, next) {
         ...(isInitial !== undefined && { isInitial: Boolean(isInitial) }),
         ...(isFinal !== undefined && { isFinal: Boolean(isFinal) }),
         ...(position !== undefined && { position }),
-        ...(allowedRoleIds !== undefined && { allowedRoleIds: allowedRoleIds || [] }),
+        ...(allowedRoles !== undefined && { allowedRoles: allowedRoles || [] }),
       },
     });
     const oldValues = {};
@@ -103,9 +103,9 @@ export async function updateStep(req, res, next) {
       oldValues.position = step.position;
       newValues.position = updated.position;
     }
-    if (allowedRoleIds !== undefined) {
-      oldValues.allowedRoleIds = step.allowedRoleIds;
-      newValues.allowedRoleIds = updated.allowedRoleIds;
+    if (allowedRoles !== undefined) {
+      oldValues.allowedRoles = step.allowedRoles;
+      newValues.allowedRoles = updated.allowedRoles;
     }
     if (Object.keys(oldValues).length > 0) {
       await eventBus.publish(TOPICS.AUDIT_LOG, {

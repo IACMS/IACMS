@@ -1,6 +1,5 @@
 /**
- * Central case visibility: tenant admins see all cases in tenant; others see assigned or created.
- * Platform system_admin is NOT granted tenant-wide case access (see RBAC + seed).
+ * Central case visibility: agency admins (`cases:admin`) see all cases of the agency; others see assigned or created.
  */
 
 import { ValidationError, NotFoundError } from '../../../../shared/common/errors.js';
@@ -9,24 +8,23 @@ import {
   incomingReferralReadableCondition,
 } from '../utils/tenant-scope.js';
 
-/** Tenant-wide case visibility applies only to `tenant_admin`; `system_admin` is not expanded here by design. */
-export async function userHasTenantWideCaseAccess(prisma, userId) {
-  const rows = await prisma.userRole.findMany({
-    where: {
-      userId,
-      role: { name: 'tenant_admin', isActive: true },
-    },
-    select: { roleId: true },
-    take: 1,
-  });
-  return rows.length > 0;
+/**
+ * Agency-wide case visibility: the `cases:admin` permission from the caller's IAM token (the agency_admin role
+ * template has it). Platform operators are not expanded here by design.
+ * `permissions` is the verified `x-user-permissions` header (comma-separated) or an array.
+ */
+export function userHasTenantWideCaseAccess(permissions) {
+  const list = Array.isArray(permissions) ? permissions : String(permissions ?? '').split(',').map((p) => p.trim());
+  return list.includes('cases:admin') || list.includes('cases:*') || list.includes('*');
 }
 
-export async function findCaseForUser(prisma, { tenantId, userId, caseId, include, select }) {
+export const permissionsOf = (req) => req.headers['x-user-permissions'];
+
+export async function findCaseForUser(prisma, { tenantId, userId, caseId, include, select, permissions }) {
   if (!tenantId || !userId) {
     throw new ValidationError('Tenant ID and User ID are required in headers');
   }
-  const isAdmin = await userHasTenantWideCaseAccess(prisma, userId);
+  const isAdmin = userHasTenantWideCaseAccess(permissions);
   const visibility = readableCaseConditions(tenantId);
 
   const where = isAdmin
@@ -59,7 +57,7 @@ export async function assertCaseReadable(prisma, req, caseId, options) {
   const userId = req.headers['x-user-id'];
   const include = options?.include;
   const select = options?.select;
-  const row = await findCaseForUser(prisma, { tenantId, userId, caseId, include, select });
+  const row = await findCaseForUser(prisma, { tenantId, userId, caseId, include, select, permissions: permissionsOf(req) });
   if (!row) throw new NotFoundError('Case');
   return row;
 }
@@ -75,8 +73,7 @@ export const REGISTRAR_EDITABLE_STEP_KEYS = new Set(['intake', 'draft']);
  * Non–tenant-admins may only patch profile fields on early steps.
  */
 export async function assertRegistrarMetadataEditAllowed(prisma, req, caseRow) {
-  const userId = req.headers['x-user-id'];
-  const isAdmin = await userHasTenantWideCaseAccess(prisma, userId);
+  const isAdmin = userHasTenantWideCaseAccess(permissionsOf(req));
   if (isAdmin) return;
 
   if (!caseRow.currentStepId) {
