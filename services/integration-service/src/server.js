@@ -5,9 +5,8 @@ import integrationRoutes from './routes/integration.routes.js';
 import webhookRoutes from './routes/webhook.routes.js';
 import Logger from '../../../shared/common/logger.js';
 import { setupSwagger } from '../../../shared/swagger.js';
-import { requireInternalRequest } from '../../../shared/middleware/requireInternalRequest.js';
-import { assertProductionSecrets } from '../../../shared/utils/validateProductionSecrets.js';
-import './config/database.js'; // Initialize database connection
+import prisma from './config/database.js';
+import { iamServiceAuth } from '../../../shared/iam/service.js';
 
 dotenv.config();
 
@@ -24,11 +23,9 @@ app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'integration-service', timestamp: new Date().toISOString() });
 });
 
-assertProductionSecrets([
-  { name: 'INTERNAL_SERVICE_TOKEN', value: process.env.INTERNAL_SERVICE_TOKEN },
-]);
-
-app.use(requireInternalRequest());
+// Every request carries an IAM access token for the IACMS API (people via the gateway, IACMS services and workers
+// with the backend machine client's token). Identity headers are written from the verified token only.
+app.use(iamServiceAuth({ prisma }));
 
 app.use('/integrations', integrationRoutes);
 app.use('/webhooks', webhookRoutes);

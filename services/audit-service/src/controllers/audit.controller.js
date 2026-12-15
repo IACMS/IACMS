@@ -1,5 +1,5 @@
 import prisma from '../config/database.js';
-import { NotFoundError, ValidationError } from '../../../../shared/common/errors.js';
+import { NotFoundError, ValidationError, ForbiddenError } from '../../../../shared/common/errors.js';
 import EventBus from '../../../../shared/utils/eventBus.js';
 
 const eventBus = new EventBus(process.env.KAFKA_BROKERS || 'localhost:9092', 'audit-service');
@@ -86,9 +86,12 @@ function parseDate(value, endOfDay = false) {
   return d;
 }
 
-function buildTenantScope(tenantId, callerTenant) {
-  const scope = tenantId || callerTenant;
-  if (!scope) return {};
+/** Platform operators (IAM permission platform:manage_tenants) may read any agency; everyone else only their own. */
+const isPlatformOperator = (req) => String(req.headers['x-user-permissions'] ?? '').split(',').includes('platform:manage_tenants');
+
+function buildTenantScope(tenantId, callerTenant, platform = false) {
+  const scope = (platform && tenantId) || callerTenant;
+  if (!scope) return platform ? {} : { tenantId: '00000000-0000-0000-0000-000000000000' };
   return {
     OR: [{ tenantId: scope }, { relatedTenantId: scope }],
   };
@@ -121,7 +124,7 @@ export async function getAuditLogs(req, res, next) {
       .filter(Boolean);
 
     const where = {
-      ...buildTenantScope(tenantId ? String(tenantId) : null, callerTenant),
+      ...buildTenantScope(tenantId ? String(tenantId) : null, callerTenant, isPlatformOperator(req)),
       ...(entityType && { entityType: String(entityType) }),
       ...(entityId && { entityId: String(entityId) }),
       ...(userId && { userId: String(userId) }),
@@ -187,8 +190,8 @@ export async function getAuditLogs(req, res, next) {
 
 export async function getAuditLog(req, res, next) {
   try {
-    const row = await prisma.auditLog.findUnique({
-      where: { id: req.params.id },
+    const row = await prisma.auditLog.findFirst({
+      where: { id: req.params.id, ...buildTenantScope(null, req.headers['x-tenant-id'], isPlatformOperator(req)) },
       include: {
         tenant: true,
         relatedTenant: true,
@@ -204,6 +207,8 @@ export async function getAuditLog(req, res, next) {
 
 export async function createAuditLog(req, res, next) {
   try {
+    // Audit rows are written by IACMS services (machine token); people read them.
+    if (!req.user?.isMachine) throw new ForbiddenError('Only IACMS services may write audit logs');
     const row = await prisma.auditLog.create({
       data: req.body,
       include: {
@@ -225,6 +230,7 @@ export async function getAuditLogsByEntity(req, res, next) {
       where: {
         entityType,
         entityId,
+        ...buildTenantScope(null, req.headers['x-tenant-id'], isPlatformOperator(req)),
       },
       include: {
         tenant: true,

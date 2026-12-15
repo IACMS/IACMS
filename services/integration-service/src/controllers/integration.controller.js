@@ -2,6 +2,7 @@ import prisma from '../config/database.js';
 import { NotFoundError, ValidationError } from '../../../../shared/common/errors.js';
 import EventBus from '../../../../shared/utils/eventBus.js';
 import { encryptSecrets, decryptSecrets } from '../utils/integrationCrypto.js';
+import { listScope, findScoped, withoutOwnership } from './scope.js';
 
 const eventBus = new EventBus(process.env.KAFKA_BROKERS || 'localhost:9092', 'integration-service');
 
@@ -16,17 +17,14 @@ function safeIntegration(integration) {
 
 export async function getIntegrations(req, res, next) {
   try {
-    const { tenantId, type, isActive } = req.query;
+    const { type, isActive } = req.query;
     const integrations = await prisma.integration.findMany({
       where: {
-        ...(tenantId && { tenantId }),
+        ...listScope(req),
         ...(type && { type }),
         ...(isActive !== undefined && { isActive: isActive === 'true' }),
       },
-      include: {
-        tenant: true,
-        creator: true,
-      },
+      include: { tenant: true },
     });
     res.json({ integrations: integrations.map(safeIntegration) });
   } catch (error) {
@@ -36,14 +34,7 @@ export async function getIntegrations(req, res, next) {
 
 export async function getIntegration(req, res, next) {
   try {
-    const integration = await prisma.integration.findUnique({
-      where: { id: req.params.id },
-      include: {
-        tenant: true,
-        creator: true,
-      },
-    });
-    if (!integration) throw new NotFoundError('Integration');
+    const integration = await findScoped(prisma.integration, req, 'Integration', { include: { tenant: true } });
     res.json({ integration: safeIntegration(integration) });
   } catch (error) {
     next(error);
@@ -53,15 +44,12 @@ export async function getIntegration(req, res, next) {
 export async function createIntegration(req, res, next) {
   try {
     // Extract plaintext secrets from the request body and encrypt them.
-    const { apiKey, apiSecret, ...rest } = req.body;
+    const { apiKey, apiSecret, ...rest } = withoutOwnership(req.body);
     const secrets = encryptSecrets({ apiKey, apiSecret });
 
     const integration = await prisma.integration.create({
-      data: { ...rest, ...secrets },
-      include: {
-        tenant: true,
-        creator: true,
-      },
+      data: { ...rest, ...secrets, tenantId: req.user.tenantId, createdBy: req.user.isMachine ? null : req.user.id },
+      include: { tenant: true },
     });
 
     await eventBus.publish('integration.created', {
@@ -79,7 +67,8 @@ export async function createIntegration(req, res, next) {
 export async function updateIntegration(req, res, next) {
   try {
     // If caller is updating secrets, re-encrypt them.
-    const { apiKey, apiSecret, ...rest } = req.body;
+    await findScoped(prisma.integration, req, 'Integration', { select: { id: true } });
+    const { apiKey, apiSecret, ...rest } = withoutOwnership(req.body);
     const secretUpdates =
       apiKey !== undefined || apiSecret !== undefined
         ? encryptSecrets({ apiKey, apiSecret })
@@ -99,6 +88,7 @@ export async function updateIntegration(req, res, next) {
 
 export async function deleteIntegration(req, res, next) {
   try {
+    await findScoped(prisma.integration, req, 'Integration', { select: { id: true } });
     await prisma.integration.delete({ where: { id: req.params.id } });
     res.json({ message: 'Integration deleted' });
   } catch (error) {
@@ -108,10 +98,7 @@ export async function deleteIntegration(req, res, next) {
 
 export async function syncIntegration(req, res, next) {
   try {
-    const integration = await prisma.integration.findUnique({
-      where: { id: req.params.id },
-    });
-    if (!integration) throw new NotFoundError('Integration');
+    const integration = await findScoped(prisma.integration, req, 'Integration');
 
     // Decrypt secrets for internal use by the sync worker.
     const { apiKey, apiSecret } = decryptSecrets(integration);

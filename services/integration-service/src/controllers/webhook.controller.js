@@ -1,21 +1,19 @@
 import prisma from '../config/database.js';
 import { NotFoundError, ValidationError, ConflictError } from '../../../../shared/common/errors.js';
 import EventBus from '../../../../shared/utils/eventBus.js';
+import { listScope, findScoped, withoutOwnership } from './scope.js';
 
 const eventBus = new EventBus(process.env.KAFKA_BROKERS || 'localhost:9092', 'integration-service');
 
 export async function getWebhooks(req, res, next) {
   try {
-    const { tenantId, isActive } = req.query;
+    const { isActive } = req.query;
     const webhooks = await prisma.webhook.findMany({
       where: {
-        ...(tenantId && { tenantId }),
+        ...listScope(req),
         ...(isActive !== undefined && { isActive: isActive === 'true' }),
       },
-      include: {
-        tenant: true,
-        creator: true,
-      },
+      include: { tenant: true },
     });
     res.json({ webhooks });
   } catch (error) {
@@ -25,14 +23,7 @@ export async function getWebhooks(req, res, next) {
 
 export async function getWebhook(req, res, next) {
   try {
-    const webhook = await prisma.webhook.findUnique({
-      where: { id: req.params.id },
-      include: {
-        tenant: true,
-        creator: true,
-      },
-    });
-    if (!webhook) throw new NotFoundError('Webhook');
+    const webhook = await findScoped(prisma.webhook, req, 'Webhook', { include: { tenant: true } });
     res.json({ webhook });
   } catch (error) {
     next(error);
@@ -42,11 +33,8 @@ export async function getWebhook(req, res, next) {
 export async function createWebhook(req, res, next) {
   try {
     const webhook = await prisma.webhook.create({
-      data: req.body,
-      include: {
-        tenant: true,
-        creator: true,
-      },
+      data: { ...withoutOwnership(req.body), tenantId: req.user.tenantId, createdBy: req.user.isMachine ? null : req.user.id },
+      include: { tenant: true },
     });
     await eventBus.publish('webhook.created', {
       webhookId: webhook.id,
@@ -63,9 +51,10 @@ export async function createWebhook(req, res, next) {
 
 export async function updateWebhook(req, res, next) {
   try {
+    await findScoped(prisma.webhook, req, 'Webhook', { select: { id: true } });
     const webhook = await prisma.webhook.update({
       where: { id: req.params.id },
-      data: req.body,
+      data: withoutOwnership(req.body),
     });
     await eventBus.publish('webhook.updated', { webhookId: webhook.id });
     res.json({ webhook });
@@ -79,6 +68,7 @@ export async function updateWebhook(req, res, next) {
 
 export async function deleteWebhook(req, res, next) {
   try {
+    await findScoped(prisma.webhook, req, 'Webhook', { select: { id: true } });
     await prisma.webhook.delete({ where: { id: req.params.id } });
     res.json({ message: 'Webhook deleted' });
   } catch (error) {
@@ -88,11 +78,8 @@ export async function deleteWebhook(req, res, next) {
 
 export async function testWebhook(req, res, next) {
   try {
-    const webhook = await prisma.webhook.findUnique({
-      where: { id: req.params.id },
-    });
-    if (!webhook) throw new NotFoundError('Webhook');
-    
+    const webhook = await findScoped(prisma.webhook, req, 'Webhook');
+
     // Publish test event
     await eventBus.publish('webhook.test', {
       webhookId: webhook.id,

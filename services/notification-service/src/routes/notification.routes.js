@@ -10,9 +10,9 @@ const router = express.Router();
  */
 router.get('/', async (req, res, next) => {
   try {
-    const userId = req.headers['x-user-id'] || req.query.userId;
+    const userId = req.headers['x-user-id']; // the verified caller (iamServiceAuth)
     if (!userId) {
-      return res.status(400).json({ error: 'x-user-id header or userId query required' });
+      return res.status(401).json({ error: 'Authentication required' });
     }
 
     const limit = Math.min(parseInt(req.query.limit || '20', 10), 100);
@@ -31,6 +31,10 @@ router.get('/', async (req, res, next) => {
  */
 async function handleCreateNotification(req, res, next) {
   try {
+    // Notifications for other people are created by IACMS services and workers (machine token), never by a person.
+    if (!req.user?.isMachine) {
+      return res.status(403).json({ error: 'Only IACMS services may create notifications' });
+    }
     const { recipientId, type, title, body, data } = req.body || {};
     if (!recipientId) {
       return res.status(400).json({ error: 'recipientId is required' });
@@ -59,7 +63,7 @@ router.post('/internal', handleCreateNotification);
  */
 router.patch('/read-all', async (req, res, next) => {
   try {
-    const userId = req.headers['x-user-id'] || req.body?.userId;
+    const userId = req.headers['x-user-id']; // the verified caller (iamServiceAuth)
     if (!userId) {
       return res.status(400).json({ error: 'x-user-id header required' });
     }
@@ -77,7 +81,7 @@ router.patch('/read-all', async (req, res, next) => {
  */
 router.patch('/:id/read', async (req, res, next) => {
   try {
-    const userId = req.headers['x-user-id'] || req.body?.userId;
+    const userId = req.headers['x-user-id']; // the verified caller (iamServiceAuth)
     const notificationId = req.params.id;
     if (!userId || !notificationId) {
       return res.status(400).json({ error: 'x-user-id and notification id required' });
@@ -104,7 +108,7 @@ router.get('/vapid-public-key', (req, res) => {
  */
 router.post('/push-subscription', async (req, res, next) => {
   try {
-    const userId = req.headers['x-user-id'] || req.body?.userId;
+    const userId = req.headers['x-user-id']; // the verified caller (iamServiceAuth)
     const { subscription } = req.body || {};
 
     if (!userId) {
