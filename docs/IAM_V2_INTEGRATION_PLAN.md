@@ -1,0 +1,131 @@
+# IACMS on IAM v2: integration plan
+
+_Branch `feat/iam-v2-integration` (IACMS and Client-main). Started 2026-12-15. Written for the IACMS developers
+who carry out and review the work._
+
+## Goal
+
+IACMS stops being its own identity provider. Every person and machine signs in at **IAM v2**
+(`IACMS/iam-backend`), and IACMS trusts only IAM's access tokens. `services/iam-service`, the password and session
+flows, the local role tables and the internal-token header trust are removed.
+
+IAM's side of the contract is in `iam-backend/docs/IACMS_ONBOARDING.md`, `OIDC_INTEGRATION_CONTRACT.md` and
+`AUTHORIZATION.md`. This plan is the IACMS side.
+
+## Decisions
+
+| Topic | Decision |
+| --- | --- |
+| Identity provider | IAM v2 only. The v1→v2 migration keeps user ids (`sub` = old user id) and agency ids (`org_id` = old tenant id), so IACMS data keeps pointing at the right people and agencies. |
+| Agencies | An agency is an IAM organization with an active subscription to the IACMS API. One onboarding gate: the operator approves the subscription (`IAM_ORG_SIGNUP=open`). IACMS's own agency registration and approval screens go. |
+| Sign-in | Authorization code + PKCE in the web client, `resource` = the IACMS API identifier. The web client uses login policy `member_select`, and `org_id` names the agency. |
+| Authorization | The `permissions` claim (`resource:action`, the same strings as today). With `permissions_ref: true`, IAM's `/authz/permissions` (cached 30 s). The permission catalogue and default role templates are published to IAM on every deploy. |
+| Roles in workflows | Role **keys** (the token's `roles` claim), not local role UUIDs. A migration converts existing `allowedRoleIds`. |
+| Record-level rules | Stay in IACMS: departments, case ownership and custody, workflow state, referrals. |
+| Staff and role screens | Stay in IACMS, backed by IAM's API: the IACMS machine client with `IAM-Actor-Token` = the signed-in admin's token, so IAM checks the admin's rights. |
+| Staff directory | IACMS keeps `identity_projection` (name, email, active, department per agency), fed by IAM webhooks and the IAM directory API (see "IAM changes"). Departments stay IACMS data. |
+| Services | Every service verifies the IAM token itself (shared module). `INTERNAL_SERVICE_TOKEN` and `x-user-*` header trust go. Calls between services, and from workers, use the IACMS machine client's token. |
+| Partners / API keys | IAM machine clients (`client_credentials`) or IAM API keys. The token tells machines apart (`sub` = `client_id`). IACMS's own API key store goes. |
+| Emails about accounts | IAM sends them (invitations, password, verification). IACMS's consumers for those topics go. |
+
+## IAM changes (iam-backend, generic: no IACMS names in IAM's code)
+
+IAM has no endpoint that lets an app read the people of the organizations that use its API. IACMS needs one for
+assignee pickers and its staff screen.
+
+- **I-1 App directory**: `GET /api/v1/orgs/:orgId/apis/:apiId/members` returns members (user id, name, email, status,
+  org role) of an organization that actively subscribes to the caller's API. It is for the API owner's machine client
+  with a new scope `iam:directory:read`. It is read-only, and limited to subscribers (which already receive the app's
+  membership events).
+- **I-2 Staff actions on behalf**: invite a member, suspend or reactivate one, under
+  `/orgs/:orgId/apis/:apiId/…`. These follow the same rule as role management: `IAM-Actor-Token` (the action runs
+  with the admin's rights) or delegation.
+- Docs, OpenAPI and tests are updated with them. iam-backend's own workflow applies: commit per sub-phase behind lint
+  + unit + integration, and push at the end.
+
+## Phases (IACMS)
+
+Each phase is one commit or a few on the branch, with that phase's tests passing. Status: `[ ]` todo, `[~]` in
+progress, `[x]` done.
+
+### P0 Plan and local setup
+- [ ] This plan.
+- [ ] `scripts/iam/` in IACMS: the permission catalogue and role templates as data (from `prisma/seed.js`), plus
+      `sync-catalog.js` (SDK `syncCatalog`, dry run first).
+- [ ] Local setup doc: IAM running locally, the operator organization, the IACMS API (identifier), the web client
+      (`member_select`, redirect `http://localhost:5173/auth/callback`), the backend machine client (scopes
+      `iam:authz:read iam:roles:write iam:directory:read`, plus M2M access to the IACMS API), a webhook for
+      `user.* membership.* role.* role_assignment.* api_subscription.*`.
+
+### P1 Shared IAM module (`shared/iam/`)
+- [ ] The token verifier (SDK `createVerifier`): issuer, audience = `IACMS_API_IDENTIFIER`, `typ at+jwt`, RS256/PS256/ES256,
+      JWKS from discovery.
+- [ ] Claims → actor: `{ id: sub, tenantId: org_id, roles, permissions, scopes, isMachine, clientId, apiKeyId }`.
+      `permissions_ref` is resolved through `/authz/permissions`.
+- [ ] Express middleware `authenticate()`, which strips every inbound `x-user-*`, `x-tenant-*`, `x-department-id`,
+      `x-api-key-*` and `x-internal-service-token` header, plus `requirePermission(p | [p…])` with the existing
+      wildcard rules.
+- [ ] Department lookup from `identity_projection` (cached).
+- [ ] Machine client for IAM's API and for the IACMS API (calls between services). Webhook signature check.
+- [ ] Unit tests.
+
+### P2 Gateway
+- [ ] Replace `auth.middleware.js` (session, HS256, RS256-without-audience, `X-API-Key`) with `shared/iam`.
+- [ ] Keep `ROUTE_PERMISSIONS`, checked against token permissions. Default-deny for unmapped `/api/v1` routes,
+      except an explicit public list.
+- [ ] `GET /api/v1/me`: actor + profile + agency + department + permissions (replaces `/session/status`).
+- [ ] Remove: express-session / Redis sessions, `/session/*`, `passwordChangeGate`, `authPasswordStatus`, the proxies
+      to iam-service (`/.well-known`, `/oauth`, `/auth`, `/users`, `/tenants` IAM parts, `/platform` IAM parts), the
+      API key routes and service, user provisioning, the local RBAC controller and routes, the Kafka identity
+      consumer.
+- [ ] Forward the caller's `Authorization` header to services, and nothing else identity-related.
+- [ ] WebSocket `/ws`: the IAM token in `Sec-WebSocket-Protocol` (or `?token=`), verified.
+- [ ] Agencies: `tenants` stays as the IACMS agency registry keyed by `org_id`. A row is created on first sight
+      (`org_name`/`org_slug`) or by `api_subscription.approved`. A short `code` is still used for case numbers.
+- [ ] Staff and roles API for the IACMS screens: `/api/v1/staff`, `/api/v1/roles`, `/api/v1/role-assignments`,
+      backed by IAM (I-1, I-2 and the role API) with `IAM-Actor-Token`. Department assignment stays local.
+- [ ] Webhook receiver `POST /api/v1/iam/webhooks`: verify, deduplicate on `IAM-Event-Id`, update the directory,
+      flag workflows on `role.deleted`.
+- [ ] GraphQL partner API: machine tokens. Scopes come from the token's `scope`; the actor is the client.
+- [ ] Rewrite the gateway tests.
+
+### P3 Services
+- [ ] case-engine, audit, notification, file, chat and integration use `shared/iam`. Remove the internal-token
+      checks, `x-user-*` reads, HS256 fallbacks, the `users` table fallback and hard-coded role-name lists.
+- [ ] case-engine: `allowedRoleIds` → `allowedRoles` (keys). `tenant_admin` checks → a permission.
+- [ ] chat: WebSocket and REST verify the token. Workers call notification and file with the machine token.
+- [ ] notification: recipient from the token only. Remove the account-email consumers (`user.created`,
+      `password.*`, `email.verification.requested`, `tenant.approved`).
+- [ ] audit, notification, integration: fix the tenant scoping gaps found in the review (`?tenantId=`, `userId`
+      from body, unscoped reads).
+
+### P4 Database
+- [ ] Drop the foreign keys from IACMS tables to `users` (user ids become plain ids). Replace `assignee`, `creator`,
+      `actor`, `uploader`, `sender`, … includes with a directory lookup on `identity_projection`.
+- [ ] Remove the IAM-owned models from `prisma/schema.prisma` (`User`, `Role`, `Permission`, `RolePermission`,
+      `UserRole`, `ApiKey`, `OidcPayload`, `OAuth*`, `FederatedIdentity`, `UserApplicationRole`, `iam_*`,
+      `identity_event_outbox`). Dropping the tables is a separate, later migration, run after the production cutover.
+- [ ] `identity_projection`: profile + department per (user, agency). Seed rewritten.
+
+### P5 Remove iam-service
+- [ ] Delete `services/iam-service`. Update the compose files (dev and prod), CI, the root workspaces, `.env.example`
+      files and docs.
+
+### P6 Web client (Client-main)
+- [ ] OIDC only: discovery, `resource`, nonce, `organization` hint, ID token kept for logout, `end_session_endpoint`.
+      Tokens in memory, with the refresh token in session storage. Refresh before expiry.
+- [ ] `/me` instead of `/session/status`. Remove the password, registration, tenant-code, forgot/reset/verify,
+      forced-change pages and the API-key page.
+- [ ] Staff and role screens rebuilt on the new gateway endpoints. Departments stay. The agency approval and
+      registration screens are removed (IAM console).
+- [ ] WebSocket token, files refresh path, developer docs.
+
+### P7 End to end
+- [ ] IAM + IACMS + client locally: sign in, pick an agency, create a case, move it through a role-gated
+      transition, upload a file, chat, a role change in the staff screen taking effect, a webhook updating the
+      directory.
+
+## Progress log
+
+- 2026-12-15: branch created, current state mapped, decisions recorded (staff screens stay in IACMS on IAM's API;
+  one onboarding gate).
