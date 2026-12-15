@@ -2,7 +2,7 @@
  * Webhook Routes
  *
  * REST endpoints for tenant admins to manage webhook subscriptions.
- * All routes require a human session (same guard as api-keys routes) —
+ * All routes require a person (not a machine token) —
  * API keys cannot manage webhooks.
  *
  * Routes:
@@ -27,10 +27,10 @@ import { ForbiddenError, NotFoundError } from '../../../../shared/common/errors.
 
 const router = express.Router();
 
-/** Middleware: block API-key callers — only human sessions may manage webhooks. */
+/** Middleware: block machine callers — only people may manage webhooks. */
 function requireHumanSession(req, res, next) {
-  if (req.apiKeyContext) {
-    return next(new ForbiddenError('Webhook management requires a user session, not an API key.'));
+  if (req.user?.isMachine) {
+    return next(new ForbiddenError('Webhook management is for people signed in to IACMS, not machine clients.'));
   }
   if (!req.user) {
     return next(new ForbiddenError('Authentication required.'));

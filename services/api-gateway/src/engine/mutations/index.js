@@ -3,9 +3,6 @@ import * as executeTransition from './executeTransition.mutation.js';
 import * as createReferral    from './createReferral.mutation.js';
 import * as updateCase        from './updateCase.mutation.js';
 import * as closeCase         from './closeCase.mutation.js';
-import * as inviteUser        from './inviteUser.mutation.js';
-import * as deactivateUser    from './deactivateUser.mutation.js';
-import * as updateUser        from './updateUser.mutation.js';
 import * as createDepartment  from './createDepartment.mutation.js';
 import * as updateDepartment  from './updateDepartment.mutation.js';
 import * as createAssignment  from './createAssignment.mutation.js';
@@ -24,9 +21,6 @@ const mutations = new Map([
   ['closeCase',        closeCase],
 
   // Group B: User management mutations
-  ['inviteUser',       inviteUser],
-  ['deactivateUser',   deactivateUser],
-  ['updateUser',       updateUser],
 
   // ── Phase 5 — Administrative Operations ───────────────────────────
   ['createDepartment', createDepartment],

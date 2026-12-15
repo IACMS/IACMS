@@ -67,7 +67,7 @@ function mapAppError(err) {
  * @param {object} context - GraphQL context
  */
 export async function executeMutation(action, input, context) {
-  const { tenantId, apiKeyId, apiKeyOwnerId, scopes, sourceIp, prisma } = context;
+  const { tenantId, apiKeyId, actorId, scopes, sourceIp, prisma } = context;
   const requestId = context.requestId ?? `gql_${crypto.randomBytes(5).toString('hex')}`;
   const startTime = Date.now();
 
@@ -105,7 +105,7 @@ export async function executeMutation(action, input, context) {
   let result;
   try {
     if (mutation.externalSideEffect) {
-      const mutationContext = { tenantId, apiKeyId, apiKeyOwnerId, prisma, sourceIp, requestId };
+      const mutationContext = { tenantId, apiKeyId, actorId, prisma, sourceIp, requestId };
       result = await mutation.execute(parseResult.data, mutationContext);
       await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}::text, true)`;
@@ -129,7 +129,7 @@ export async function executeMutation(action, input, context) {
       const txWithMock = Object.create(tx);
       txWithMock.$transaction = async (cb) => cb(txWithMock);
 
-      const mutationContext = { tenantId, apiKeyId, apiKeyOwnerId, prisma: txWithMock, sourceIp, requestId };
+      const mutationContext = { tenantId, apiKeyId, actorId, prisma: txWithMock, sourceIp, requestId };
       const res = await mutation.execute(parseResult.data, mutationContext);
 
       // Write audit outbox (blocking — ensures transaction aborts if audit fails)

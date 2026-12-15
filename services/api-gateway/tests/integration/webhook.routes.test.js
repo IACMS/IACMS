@@ -114,3 +114,16 @@ describe('API Gateway Webhook Routes', () => {
     });
   });
 });
+
+describe('Webhook management is for people only', () => {
+  it('refuses machine tokens', async () => {
+    const machineApp = express();
+    machineApp.use(express.json());
+    machineApp.use((req, _res, next) => { req.user = { tenantId: 'tenant-123', id: 'c_partner', clientId: 'c_partner', isMachine: true }; next(); });
+    machineApp.use('/api/v1/webhooks', webhookRoutes);
+    machineApp.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: { code: err.code } }));
+    const res = await request(machineApp).get('/api/v1/webhooks');
+    expect(res.status).toBe(403);
+    expect(prisma.webhook.findMany).not.toHaveBeenCalled();
+  });
+});

@@ -6,7 +6,7 @@
  *  - Rate limiting (per-user / per-IP request counters)
  *
  * NOT used for:
- *  - Sessions  → use node-redis + connect-redis in session.config.js
+ *  (No sessions: the gateway is stateless; callers send IAM access tokens.)
  *  - Events    → handled by Kafka
  */
 

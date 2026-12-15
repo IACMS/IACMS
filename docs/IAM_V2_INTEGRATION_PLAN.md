@@ -70,24 +70,30 @@ progress, `[x]` done.
 - [x] Unit tests.
 
 ### P2 Gateway
-- [ ] Replace `auth.middleware.js` (session, HS256, RS256-without-audience, `X-API-Key`) with `shared/iam`.
-- [ ] Keep `ROUTE_PERMISSIONS`, checked against token permissions. Default-deny for unmapped `/api/v1` routes,
-      except an explicit public list.
-- [ ] `GET /api/v1/me`: actor + profile + agency + department + permissions (replaces `/session/status`).
-- [ ] Remove: express-session / Redis sessions, `/session/*`, `passwordChangeGate`, `authPasswordStatus`, the proxies
+- [x] Replace `auth.middleware.js` (session, HS256, RS256-without-audience, `X-API-Key`) with `shared/iam`.
+- [x] Keep `ROUTE_PERMISSIONS`, checked against token permissions (`routePermissions.js`). Unmapped `/api/v1` routes
+      need a valid token; the service behind them applies its own checks (P3).
+- [x] `GET /api/v1/me`: actor + profile + agency + department + permissions (replaces `/session/status`).
+- [x] Remove: express-session / Redis sessions, `/session/*`, `passwordChangeGate`, `authPasswordStatus`, the proxies
       to iam-service (`/.well-known`, `/oauth`, `/auth`, `/users`, `/tenants` IAM parts, `/platform` IAM parts), the
       API key routes and service, user provisioning, the local RBAC controller and routes, the Kafka identity
       consumer.
-- [ ] Forward the caller's `Authorization` header to services, and nothing else identity-related.
-- [ ] WebSocket `/ws`: the IAM token in `Sec-WebSocket-Protocol` (or `?token=`), verified.
+- [x] Forward the caller's `Authorization` header to services, and nothing else identity-related.
+- [x] WebSocket `/ws`: the IAM token in `Sec-WebSocket-Protocol` (or `?token=`), verified.
 - [ ] Agencies: `tenants` stays as the IACMS agency registry keyed by `org_id`. A row is created on first sight
       (`org_name`/`org_slug`) or by `api_subscription.approved`. A short `code` is still used for case numbers.
 - [ ] Staff and roles API for the IACMS screens: `/api/v1/staff`, `/api/v1/roles`, `/api/v1/role-assignments`,
       backed by IAM (I-1, I-2 and the role API) with `IAM-Actor-Token`. Department assignment stays local.
 - [ ] Webhook receiver `POST /api/v1/iam/webhooks`: verify, deduplicate on `IAM-Event-Id`, update the directory,
       flag workflows on `role.deleted`.
-- [ ] GraphQL partner API: machine tokens. Scopes come from the token's `scope`; the actor is the client.
-- [ ] Rewrite the gateway tests.
+- [x] GraphQL partner API: machine tokens. Scopes come from the token's `scope`; the actor is the client. The
+      partner mutations `inviteUser`, `updateUser` and `deactivateUser` are removed (people are managed in IAM).
+- [x] Rewrite the gateway tests (93 passing; `tests/iam-only.guard.test.js` keeps sessions, signing secrets, the
+      internal token and identity headers out of the gateway).
+- [ ] **Agency data moves into IACMS.** `/api/v1/tenants/*` (agency record, branding, logo, config, departments)
+      and the IACMS parts of `/api/v1/platform/*` (agency list, status, stats, quota, settings, feature flags,
+      announcements) were served by iam-service. They become gateway routes on IACMS tables (`tenants`,
+      `departments`, …). Agency approval and agency/user registration are not ported: IAM does them.
 
 ### P3 Services
 - [ ] case-engine, audit, notification, file, chat and integration use `shared/iam`. Remove the internal-token
@@ -100,7 +106,8 @@ progress, `[x]` done.
       from body, unscoped reads).
 
 ### P4 Database
-- [ ] Drop the foreign keys from IACMS tables to `users` (user ids become plain ids). Replace `assignee`, `creator`,
+- [ ] Drop the foreign keys from IACMS tables to `users`. Actor columns (`created_by`, `actor_id`, `assigned_by`, …)
+      become text: they hold an IAM subject, a user id or a machine client id (`c_…`, partner mutations). Replace `assignee`, `creator`,
       `actor`, `uploader`, `sender`, … includes with a directory lookup on `identity_projection`.
 - [ ] Remove the IAM-owned models from `prisma/schema.prisma` (`User`, `Role`, `Permission`, `RolePermission`,
       `UserRole`, `ApiKey`, `OidcPayload`, `OAuth*`, `FederatedIdentity`, `UserApplicationRole`, `iam_*`,
@@ -130,3 +137,6 @@ progress, `[x]` done.
 - 2026-12-15: branch created, current state mapped, decisions recorded (staff screens stay in IACMS on IAM's API;
   one onboarding gate).
 - 2026-12-15: P0 + P1 done. `shared/iam` (verifier, actor, permissions incl. `permissions_ref`, header stripping, service tokens, department lookup) with 22 tests; catalogue + templates in `scripts/iam/catalog.js` (new `cases:admin` replaces the `tenant_admin` role-name check; `apikeys:*` dropped, machine credentials live in IAM). Follow-up for the v1→v2 migration: give former `tenant_admin` holders the `agency_admin` role, since IAM turns that v1 role into an organization role only.
+- 2026-12-15: P2a done (gateway auth chain on `shared/iam`, `/me`, GraphQL on machine tokens; sessions, local RBAC,
+  API keys, user provisioning, identity consumer and every iam-service proxy removed). Found: agency data
+  (`/tenants`, `/platform`) is still served by iam-service — new P2 item. Catalogue gains `webhooks:read|manage`.

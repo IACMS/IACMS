@@ -8,9 +8,9 @@
  * single executeHTTPGraphQLRequest() method. This file wires that to Express
  * manually, following the official v5 migration guide.
  *
- * Authentication is handled upstream by auth.middleware.js — by the time a
- * request reaches this handler, req.apiKeyContext is already populated.
- * Requests without a valid API key are rejected before GraphQL even runs.
+ * Authentication is handled upstream by shared/iam authenticate(): req.user is the
+ * caller of a verified IAM access token. Only machine tokens (partner systems) are
+ * served; people get 403.
  *
  * Features enabled:
  *   - Schema built from typeDefs + resolvers
@@ -32,7 +32,6 @@ import { GraphQLError } from 'graphql';
 import { HeaderMap } from '@apollo/server';
 import crypto from 'node:crypto';
 import { prismaPartner as prisma } from '../config/database.js';
-import { resolveApiKeyOwner } from '../services/apiKey.service.js';
 import Logger from '../../../../shared/common/logger.js';
 
 const logger = new Logger('graphql:server');
@@ -106,11 +105,12 @@ export async function createGraphQLMiddleware() {
    * and back, following the Apollo Server v5 framework integration pattern.
    */
   const middleware = async (req, res) => {
-    // Gate: this endpoint is API-key only
-    if (!req.apiKeyContext) {
+    // Gate: partner systems only. They call with a machine token from IAM (client_credentials or the API-key
+    // grant) for the IACMS API; the token's organization is the partner agency and its scopes gate each field.
+    if (!req.user?.isMachine) {
       return res.status(403).json({
         errors: [{
-          message: 'This endpoint requires API key authentication (X-API-Key header)',
+          message: 'This endpoint is for partner systems: use a machine access token from IAM (client credentials)',
           extensions: { code: 'FORBIDDEN' },
         }],
       });
@@ -118,26 +118,13 @@ export async function createGraphQLMiddleware() {
 
     const requestId = `gql_${crypto.randomBytes(5).toString('hex')}`;
 
-    // New API-key JWTs carry the owner claim. Resolve older, still-valid tokens
-    // through IAM during the rolling deployment instead of reading IAM tables.
-    let apiKeyOwnerId = req.apiKeyContext.createdBy;
-    if (!apiKeyOwnerId) {
-      try {
-        apiKeyOwnerId = await resolveApiKeyOwner(req.apiKeyContext.keyId, req.apiKeyContext.tenantId);
-      } catch {
-        return res.status(503).json({
-          errors: [{ message: 'API key context is temporarily unavailable.', extensions: { code: 'IAM_UNAVAILABLE' } }],
-        });
-      }
-    }
-
-    // Build context for resolvers
+    // Build context for resolvers. The actor of partner mutations is the machine client itself (IAM never lets
+    // a machine act as the person who created it).
     const contextValue = {
-      tenantId: req.apiKeyContext.tenantId,
-      apiKeyId: req.apiKeyContext.keyId,
-      scopes:   req.apiKeyContext.scopes,
-      tenantCode: req.apiKeyContext.tenantCode,
-      apiKeyOwnerId,
+      tenantId: req.user.tenantId,
+      apiKeyId: req.user.apiKeyId ?? req.user.clientId,
+      scopes:   req.user.scopes,
+      actorId:  req.user.id,
       sourceIp:  req.ip,
       requestId,
       prisma,

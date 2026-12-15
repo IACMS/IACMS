@@ -53,9 +53,8 @@ describe('GraphQL Schema', () => {
     expect(fields).toContain('closeCase');
     expect(fields).toContain('executeTransition');
     expect(fields).toContain('createReferral');
-    expect(fields).toContain('inviteUser');
-    expect(fields).toContain('updateUser');
-    expect(fields).toContain('deactivateUser');
+    // People are managed in IAM, not through the partner API.
+    for (const removed of ['inviteUser', 'updateUser', 'deactivateUser']) expect(fields).not.toContain(removed);
   });
 
   it('has a Case type with expected fields', () => {

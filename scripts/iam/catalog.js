@@ -39,6 +39,8 @@ export const permissions = [
   { key: 'file:upload', description: 'Upload files' },
   { key: 'file:delete', description: 'Delete files' },
   { key: 'file:admin', description: 'Cross-service file administration' },
+  { key: 'webhooks:read', description: 'View the agency outbound webhooks' },
+  { key: 'webhooks:manage', description: 'Create, change and delete the agency outbound webhooks' },
 ];
 
 const all = permissions.map((p) => p.key);

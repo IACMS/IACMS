@@ -31,7 +31,7 @@ const KEY_PREFIX = 'ratelimit:';
  *  - unauthenticated     → their IP address
  */
 function getIdentifier(req) {
-  if (req.apiKeyContext?.keyId) return `apikey:${req.apiKeyContext.keyId}`;
+  if (req.user?.isMachine) return `client:${req.user.apiKeyId ?? req.user.clientId}`;
   if (req.user?.id) return `user:${req.user.id}`;
   const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
   return `ip:${ip}`;

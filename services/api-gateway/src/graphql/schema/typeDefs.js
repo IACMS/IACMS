@@ -504,56 +504,6 @@ export const typeDefs = gql`
     referredAt: DateTime!
   }
 
-  ## inviteUser
-  input InviteUserInput {
-    email: String!
-    firstName: String!
-    lastName: String!
-    phone: String
-    departmentCode: String
-    roleId: ID
-  }
-
-  type InviteUserPayload {
-    userId: ID!
-    email: String!
-    firstName: String!
-    lastName: String!
-    username: String!
-    tenantId: ID!
-    mustChangePassword: Boolean!
-    createdAt: DateTime!
-    note: String
-  }
-
-  ## updateUser
-  input UpdateUserInput {
-    userId: ID!
-    firstName: String
-    lastName: String
-    phone: String
-    departmentCode: String
-  }
-
-  type UpdateUserPayload {
-    userId: ID!
-    email: String!
-    updatedFields: [String!]!
-    updatedAt: DateTime!
-  }
-
-  ## deactivateUser
-  input DeactivateUserInput {
-    userId: ID!
-    reason: String
-  }
-
-  type DeactivateUserPayload {
-    userId: ID!
-    email: String!
-    deactivatedAt: DateTime!
-  }
-
   # ─── Scalars & Enums ──────────────────────────────────────────────────────────
 
   enum CasePriority {
@@ -622,17 +572,5 @@ export const typeDefs = gql`
     """Create a referral. Requires scope: referrals:create"""
     createReferral(input: CreateReferralInput!): CreateReferralPayload!
       @requireScope(scope: "referrals:create")
-
-    """Invite a user to your tenant. Requires scope: users:create"""
-    inviteUser(input: InviteUserInput!): InviteUserPayload!
-      @requireScope(scope: "users:create")
-
-    """Update a user. Requires scope: users:update"""
-    updateUser(input: UpdateUserInput!): UpdateUserPayload!
-      @requireScope(scope: "users:update")
-
-    """Deactivate a user. Requires scope: users:deactivate"""
-    deactivateUser(input: DeactivateUserInput!): DeactivateUserPayload!
-      @requireScope(scope: "users:deactivate")
   }
 `;

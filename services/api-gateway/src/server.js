@@ -1,52 +1,45 @@
 /**
  * IACMS API Gateway
- * Single entry point for all microservices
- * Handles authentication (session + JWT + API key), RBAC, and request routing
+ * Single entry point for the IACMS services.
+ *
+ * Identity: IAM v2 only. Every /api/v1 request carries an IAM access token for the IACMS API (Bearer); the gateway
+ * verifies it (shared/iam), checks the route's permission against the token's permissions and forwards the request
+ * with the same Authorization header. Services verify the token again; no identity headers are trusted anywhere.
+ * See docs/IAM_V2_INTEGRATION_PLAN.md.
  */
 
 import express from 'express';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import cors from 'cors';
-import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { authenticate } from './middleware/auth.middleware.js';
-import { enforcePasswordChanged } from './middleware/passwordChangeGate.middleware.js';
-import { createRbacMiddleware } from './middleware/rbac.middleware.js';
-import { apiRateLimiter, authRateLimiter, partnerApiRateLimiter } from './middleware/rateLimit.middleware.js';
-import { createSessionMiddleware, closeSessionStore } from './config/session.config.js';
-import { getRedisClient, closeRedisClient } from './config/redis.config.js';
-import jwt from 'jsonwebtoken';
-import sessionRoutes from './routes/session.routes.js';
-import apiKeyRoutes from './routes/apiKey.routes.js';
+import { apiRateLimiter, partnerApiRateLimiter } from './middleware/rateLimit.middleware.js';
+import { createRoutePermissionMiddleware } from './middleware/routePermissions.js';
+import { closeRedisClient } from './config/redis.config.js';
 import webhookRoutes from './routes/webhook.routes.js';
-import rbacRoutes from './routes/rbac.routes.js';
-import authRbacRoutes from './routes/authRbac.routes.js';
+import { createMeRouter } from './routes/me.routes.js';
 
 import { createGraphQLMiddleware } from './graphql/server.js';
 import { startOutboxPublisher, stopOutboxPublisher } from './workers/outboxPublisher.js';
 import { startWebhookDispatcher, stopWebhookDispatcher } from './workers/webhookDispatcher.js';
 import { setupSwagger } from '../../../shared/swagger.js';
 import Logger from '../../../shared/common/logger.js';
-import { assertProductionSecrets } from '../../../shared/utils/validateProductionSecrets.js';
-import { forwardProxyIdentity, attachDownstreamHeaders, stripInboundGatewayHeaders } from './utils/downstreamHeaders.js';
-import { startIdentityProjectionConsumer, stopIdentityProjectionConsumer } from './workers/identityProjectionConsumer.js';
+import { stripIdentityHeaders, bearerToken } from '../../../shared/iam/index.js';
 
-// Load .env from service directory
+// Load .env from service directory (before the IAM settings are read)
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
+
+const { iamConfig, iamAuth, withDepartment } = await import('./iam.js');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 const logger = new Logger('api-gateway');
 
 // Service URLs
-
 const services = {
-  iam: process.env.IAM_SERVICE_URL || process.env.AUTH_SERVICE_URL || 'http://localhost:3001',
-  auth: process.env.AUTH_SERVICE_URL || process.env.IAM_SERVICE_URL || 'http://localhost:3001',
   caseEngine: process.env.CASE_ENGINE_SERVICE_URL || process.env.CASE_SERVICE_URL || 'http://localhost:3003',
   case: process.env.CASE_SERVICE_URL || process.env.CASE_ENGINE_SERVICE_URL || 'http://localhost:3003',
   workflow: process.env.WORKFLOW_SERVICE_URL || process.env.CASE_ENGINE_SERVICE_URL || 'http://localhost:3003',
@@ -77,80 +70,54 @@ function proxyOnError(label) {
   };
 }
 
-function serviceProxy({ target, pathRewrite, label, onProxyReq, onProxyRes }) {
+/** Forwards the request as is (including the caller's Authorization header) to a service. */
+function serviceProxy({ target, pathRewrite, label }) {
   return createProxyMiddleware({
     target,
     changeOrigin: true,
     pathRewrite,
     timeout: PROXY_TIMEOUT_MS,
     proxyTimeout: PROXY_TIMEOUT_MS,
-    on: {
-      proxyReq: (proxyReq, req, res) => {
-        if (onProxyReq) onProxyReq(proxyReq, req, res);
-      },
-      proxyRes: (proxyRes, req, res) => {
-        if (onProxyRes) onProxyRes(proxyRes, req, res);
-      },
-      error: proxyOnError(label),
-    },
+    on: { error: proxyOnError(label) },
   });
+}
+
+/** The IAM access token of a WebSocket upgrade: `?token=` or a `Sec-WebSocket-Protocol` entry (`access_token, <jwt>`). */
+function wsToken(req) {
+  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const fromQuery = url.searchParams.get('token');
+  if (fromQuery && fromQuery !== 'null' && fromQuery !== 'undefined') return fromQuery;
+  const protocols = String(req.headers['sec-websocket-protocol'] ?? '').split(',').map((p) => p.trim());
+  const i = protocols.indexOf('access_token');
+  return i >= 0 ? protocols[i + 1] ?? null : null;
 }
 
 /**
  * Initialize and start the server
  */
 async function startServer() {
-  assertProductionSecrets([
-    { name: 'JWT_SECRET', value: process.env.JWT_SECRET },
-    { name: 'SESSION_SECRET', value: process.env.SESSION_SECRET },
-    { name: 'INTERNAL_SERVICE_TOKEN', value: process.env.INTERNAL_SERVICE_TOKEN },
-  ]);
-
   app.use(helmet({ contentSecurityPolicy: false }));
 
-  // ── Public OIDC Discovery & JWKS CORS (RFC 7517) ──────────────────────────
-  app.use(['/.well-known', '/oauth/jwks'], (req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    if (req.method === 'OPTIONS') return res.sendStatus(204);
-    next();
-  });
-
-  // CORS with credentials for session cookies (comma-separated origins in dev, e.g. Vite 5173 and 5174)
-  const corsOriginEnv = process.env.CORS_ORIGIN || 'http://localhost:5173';
-  const corsOrigins = corsOriginEnv.split(',').map((o) => o.trim()).filter(Boolean);
+  // CORS (comma-separated origins; dev adds the Vite ports). No cookies: the web client sends a Bearer token.
+  const corsOrigins = (process.env.CORS_ORIGIN || 'http://localhost:5173').split(',').map((o) => o.trim()).filter(Boolean);
   if (process.env.NODE_ENV !== 'production') {
-    if (!corsOrigins.includes('http://localhost:5173')) corsOrigins.push('http://localhost:5173');
-    if (!corsOrigins.includes('http://localhost:5174')) corsOrigins.push('http://localhost:5174');
+    for (const o of ['http://localhost:5173', 'http://localhost:5174']) if (!corsOrigins.includes(o)) corsOrigins.push(o);
   }
-  const corsOriginOption =
-    corsOrigins.length === 0
-      ? 'http://localhost:5173'
-      : corsOrigins.length === 1
-        ? corsOrigins[0]
-        : corsOrigins;
-
   app.use(cors({
-    origin: corsOriginOption,
+    origin: corsOrigins.length === 1 ? corsOrigins[0] : corsOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-tenant-id', 'X-API-Key'],
-    credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization'],
   }));
 
-  // Cookie parser
-  app.use(cookieParser());
-
-  // Strip inbound internal headers (prevent client spoofing)
-  app.use(stripInboundGatewayHeaders);
+  // No caller may send v1 identity headers, on any path.
+  app.use((req, _res, next) => { stripIdentityHeaders(req); next(); });
 
   // Request logging
   app.use((req, res, next) => {
     const start = Date.now();
     res.on('finish', () => {
-      const duration = Date.now() - start;
-      const sessionInfo = req.session?.user ? `[Session: ${req.session.user.email}]` : '[No Session]';
-      logger.info(`${req.method} ${req.path} ${res.statusCode} ${duration}ms ${sessionInfo}`);
+      const who = req.user ? `[${req.user.isMachine ? 'client' : 'user'} ${req.user.id} @ ${req.user.tenantId}]` : '[anonymous]';
+      logger.info(`${req.method} ${req.path} ${res.statusCode} ${Date.now() - start}ms ${who}`);
     });
     next();
   });
@@ -158,46 +125,21 @@ async function startServer() {
   // Setup Swagger OpenAPI Documentation
   setupSwagger(app, 'API Gateway', PORT);
 
-  // Health check (before session middleware)
   app.get('/health', (req, res) => {
     res.json({
       status: 'ok',
       service: 'api-gateway',
       timestamp: new Date().toISOString(),
-      features: { sessionAuth: true, jwtAuth: true, apiKeyAuth: true, partnerQueryApi: true },
+      identity: { provider: 'iam-v2', issuer: iamConfig.issuer, audience: iamConfig.audience },
     });
   });
 
-  // Session middleware (Redis store; requires REDIS_URL)
-  const sessionMiddleware = await createSessionMiddleware();
-  app.use(sessionMiddleware);
+  // Every /api/v1 route: a valid IAM token, the caller's department, rate limit, then the route's permission.
+  app.use('/api/v1', iamAuth.authenticate(), withDepartment, apiRateLimiter, createRoutePermissionMiddleware());
 
-  // Session routes (handled at gateway level)
-  app.use('/api/v1/session', express.json());
-  app.use('/api/v1/session', sessionRoutes);
+  app.use('/api/v1/me', createMeRouter({ issuer: iamConfig.issuer }));
 
-  // Rate limiting — stricter for auth endpoints, standard for everything else
-  app.use('/api/v1/auth/login', authRateLimiter);
-  app.use('/api/v1/session/login', authRateLimiter);
-  app.use('/api/v1', apiRateLimiter);
-
-  // Authentication middleware
-  app.use('/api/v1', authenticate);
-
-  // Until first-login password change completes, block APIs (browser session exposes status / logout separately).
-  app.use('/api/v1', enforcePasswordChanged);
-
-  // RBAC middleware (skip for API key routes — they use scope-based auth)
-  const rbacMiddleware = createRbacMiddleware();
-  app.use('/api/v1', (req, res, next) => {
-    // Skip RBAC for API key authenticated requests (they use scope-based auth)
-    if (req.apiKeyContext) return next();
-    return rbacMiddleware(req, res, next);
-  });
-
-  // ─── Partner API: GraphQL Endpoint ──────────────────────────────────────
-  // Standard GraphQL interface for partner agency integrations.
-  // Authentication: X-API-Key header (validated by auth.middleware above).
+  // ─── Partner API: GraphQL Endpoint (machine tokens) ─────────────────────
   const graphqlMiddleware = await createGraphQLMiddleware();
   app.use(
     '/api/v1/graphql',
@@ -206,15 +148,10 @@ async function startServer() {
     graphqlMiddleware,
   );
 
-
-
-  // ─── API Key Management (admin-only, session/JWT auth) ─────────────────
-  app.use('/api/v1/api-keys', express.json(), apiKeyRoutes);
-
-  // ─── Webhook Management (admin-only, session/JWT auth) ──────────────────
+  // ─── Outbound webhook management (people only) ──────────────────────────
   app.use('/api/v1/webhooks', express.json(), webhookRoutes);
 
-  /** Platform operators: reachability of downstream services (HTTP /health), not user RBAC. */
+  /** Platform operators: reachability of downstream services (HTTP /health). */
   async function probeDownstreamHealth(url) {
     const target = url.replace(/\/$/, '');
     try {
@@ -231,7 +168,7 @@ async function startServer() {
 
   app.get('/api/v1/platform/service-probes', async (req, res) => {
     const definitions = [
-      { key: 'iam', label: 'IAM service (Authentication)', baseUrl: services.iam },
+      { key: 'iam', label: 'IAM (identity provider)', baseUrl: iamConfig.issuer },
       { key: 'case-engine', label: 'Case Engine service (Cases + Workflows + Referrals)', baseUrl: services.caseEngine },
       { key: 'audit', label: 'Audit service', baseUrl: services.audit },
       { key: 'integration', label: 'Integration service', baseUrl: services.integration },
@@ -242,188 +179,31 @@ async function startServer() {
     const probes = await Promise.all(
       definitions.map(async (d) => {
         const r = await probeDownstreamHealth(d.baseUrl);
-        const healthUrl = `${d.baseUrl.replace(/\/$/, '')}/health`;
-        return {
-          key: d.key,
-          label: d.label,
-          target: healthUrl,
-          ok: r.ok,
-          status: r.status,
-          error: r.error,
-        };
+        return { key: d.key, label: d.label, target: `${d.baseUrl.replace(/\/$/, '')}/health`, ok: r.ok, status: r.status, error: r.error };
       }),
     );
-    res.json({
-      at: new Date().toISOString(),
-      gateway: { ok: true, service: 'api-gateway' },
-      probes,
-    });
+    res.json({ at: new Date().toISOString(), gateway: { ok: true, service: 'api-gateway' }, probes });
   });
 
-  // ── OIDC & OAuth Discovery & Protocol Endpoints ─────────────────────────
-  app.use('/.well-known', serviceProxy({
-    target: services.iam,
-    pathRewrite: (path) => '/.well-known' + path,
-    label: 'IAM OIDC discovery',
-    onProxyReq: (proxyReq, req) => forwardProxyIdentity(proxyReq, req),
-  }));
-
-  app.use('/oauth', serviceProxy({
-    target: services.iam,
-    pathRewrite: (path) => '/oauth' + path,
-    label: 'IAM OIDC service',
-    onProxyReq: (proxyReq, req) => forwardProxyIdentity(proxyReq, req),
-  }));
-
-  // Proxy routes
-  // Keep browser role administration compatible while its project role data
-  // is served from IACMS-owned tables rather than IAM.
-  app.use('/api/v1/auth', authRbacRoutes);
-
-  app.use('/api/v1/auth', serviceProxy({
-    target: services.auth,
-    pathRewrite: (path) => '/auth' + path,
-    label: 'Auth service',
-    onProxyReq: (proxyReq, req) => forwardProxyIdentity(proxyReq, req),
-    onProxyRes: (proxyRes, req) => {
-      if (req.method !== 'POST' || proxyRes.statusCode !== 200) return;
-      const norm = [
-        typeof req.originalUrl === 'string' ? req.originalUrl.split('?')[0] : '',
-        typeof req.path === 'string' ? req.path : '',
-        typeof req.url === 'string' ? req.url.split('?')[0] : '',
-      ];
-      if (!norm.some((p) => p.endsWith('/change-password'))) return;
-      if (req.session?.user) {
-        req.session.user.mustChangePassword = false;
-        req.session.save((err) => {
-          if (err)
-            console.warn('[Gateway] session save after password change failed:', err.message);
-        });
-      }
-    },
-  }));
-
-  // ── Chat Service (new standalone service) ─────────────────────────────
-
-
-  // New chat service — conversations, messages, participants, presence
-  app.use('/api/v1/chat/conversations', serviceProxy({
-    target: services.chat,
-    pathRewrite: (path) => '/conversations' + path,
-    label: 'Chat service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/chat/presence', serviceProxy({
-    target: services.chat,
-    pathRewrite: () => '/presence',
-    label: 'Chat service (presence)',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/users', serviceProxy({
-    target: services.auth,
-    pathRewrite: (path) => '/auth/users' + path,
-    label: 'Auth service (users)',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/tenants', serviceProxy({
-    target: services.auth,
-    pathRewrite: (path) => '/tenants' + path,
-    label: 'Auth service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  // RBAC endpoints and policy evaluation are protected twice: the global
-  // authentication/RBAC middleware above and requireResolvedRbac plus
-  // per-route permission guards inside rbacRoutes.
-  app.use('/api/v1/rbac', express.json(), rbacRoutes);
-
-  app.use('/api/v1/dashboard', serviceProxy({
-    target: services.case,
-    pathRewrite: (path) => '/dashboard' + path,
-    label: 'Case service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/cases', serviceProxy({
-    target: services.case,
-    pathRewrite: (path) => '/cases' + path,
-    label: 'Case service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/assignments', serviceProxy({
-    target: services.case,
-    pathRewrite: (path) => '/assignments' + path,
-    label: 'Case service',
-    onProxyReq: (proxyReq, req) => forwardProxyIdentity(proxyReq, req),
-  }));
-
-  app.use('/api/v1/attachments', serviceProxy({
-    target: services.case,
-    pathRewrite: (path) => '/attachments' + path,
-    label: 'Case service',
-    onProxyReq: (proxyReq, req) => forwardProxyIdentity(proxyReq, req),
-  }));
-
-  app.use('/api/v1/workflows', serviceProxy({
-    target: services.workflow,
-    pathRewrite: (path) => '/workflows' + path,
-    label: 'Workflow service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/referrals', serviceProxy({
-    target: services.referral,
-    pathRewrite: (path) => '/referrals' + path,
-    label: 'Referral service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/audit', serviceProxy({
-    target: services.audit,
-    pathRewrite: (path) => '/audit' + path,
-    label: 'Audit service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/integrations', serviceProxy({
-    target: services.integration,
-    pathRewrite: (path) => '/integrations' + path,
-    label: 'Integration service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/notifications', serviceProxy({
-    target: services.notification,
-    pathRewrite: (path) => '/notifications' + path,
-    label: 'Notification service',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
-
-  app.use('/api/v1/files', serviceProxy({
-    target: services.file,
-    pathRewrite: (path) => '/files' + path,
-    label: 'File service',
-    onProxyReq: (proxyReq, req) => forwardProxyIdentity(proxyReq, req),
-  }));
-
-  app.use('/api/v1/uploads', serviceProxy({
-    target: services.file,
-    pathRewrite: (path) => '/uploads' + path,
-    label: 'File service',
-    onProxyReq: (proxyReq, req) => forwardProxyIdentity(proxyReq, req),
-  }));
-
-  // Platform admin routes (system_admin only — enforced in auth-service controller)
-  app.use('/api/v1/platform', serviceProxy({
-    target: services.auth,
-    pathRewrite: (path) => '/platform' + path,
-    label: 'Auth service (platform admin)',
-    onProxyReq: (proxyReq, req) => attachDownstreamHeaders(proxyReq, req),
-  }));
+  // ── Service proxies ──────────────────────────────────────────────────────
+  const proxies = [
+    ['/api/v1/chat/conversations', services.chat, (p) => '/conversations' + p, 'Chat service'],
+    ['/api/v1/chat/presence', services.chat, () => '/presence', 'Chat service (presence)'],
+    ['/api/v1/dashboard', services.case, (p) => '/dashboard' + p, 'Case service'],
+    ['/api/v1/cases', services.case, (p) => '/cases' + p, 'Case service'],
+    ['/api/v1/assignments', services.case, (p) => '/assignments' + p, 'Case service'],
+    ['/api/v1/attachments', services.case, (p) => '/attachments' + p, 'Case service'],
+    ['/api/v1/workflows', services.workflow, (p) => '/workflows' + p, 'Workflow service'],
+    ['/api/v1/referrals', services.referral, (p) => '/referrals' + p, 'Referral service'],
+    ['/api/v1/audit', services.audit, (p) => '/audit' + p, 'Audit service'],
+    ['/api/v1/integrations', services.integration, (p) => '/integrations' + p, 'Integration service'],
+    ['/api/v1/notifications', services.notification, (p) => '/notifications' + p, 'Notification service'],
+    ['/api/v1/files', services.file, (p) => '/files' + p, 'File service'],
+    ['/api/v1/uploads', services.file, (p) => '/uploads' + p, 'File service'],
+  ];
+  for (const [mount, target, pathRewrite, label] of proxies) {
+    app.use(mount, serviceProxy({ target, pathRewrite, label }));
+  }
 
   // 404 handler
   app.use((req, res) => {
@@ -443,16 +223,12 @@ async function startServer() {
   // Start background workers
   startOutboxPublisher();
   startWebhookDispatcher();
-  await startIdentityProjectionConsumer();
 
-  // Start server
   const httpServer = app.listen(PORT, () => {
-    logger.info(`API Gateway running on port ${PORT}`, {
-      features: ['sessionAuth', 'jwtAuth', 'apiKeyAuth', 'partnerQueryApi', 'chatWebSocket'],
-    });
+    logger.info(`API Gateway running on port ${PORT}`, { identity: 'iam-v2', issuer: iamConfig.issuer });
   });
 
-  // WebSocket upgrade — proxy /ws connections to chat-service
+  // WebSocket upgrade — /ws goes to chat-service once the IAM token is valid (chat-service checks it again).
   const chatWsProxy = createProxyMiddleware({
     target: services.chat,
     ws: true,
@@ -460,59 +236,23 @@ async function startServer() {
     on: {
       error: (err, req, socket) => {
         console.error('[gateway] WebSocket proxy error:', err.message);
-        if (socket && !socket.destroyed) {
-          socket.destroy();
-        }
+        if (socket && !socket.destroyed) socket.destroy();
       },
     },
   });
 
   httpServer.on('upgrade', async (req, socket, head) => {
-    // Only proxy WebSocket upgrades for the /ws path
-    if (req.url?.startsWith('/ws')) {
-      try {
-        const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-        let token = parsedUrl.searchParams.get('token');
-
-        // If no token in query param or token is 'null'/'undefined', resolve from session cookie
-        if ((!token || token === 'null' || token === 'undefined') && req.headers.cookie) {
-          const sidMatch = req.headers.cookie.match(/(?:^|;\s*)iacms\.sid=s%3A([^;]+)/);
-          if (sidMatch) {
-            const rawSid = decodeURIComponent(sidMatch[1]).split('.')[0];
-            const redis = getRedisClient();
-            if (redis) {
-              const sessionRaw = await redis.get(`sess:${rawSid}`);
-              if (sessionRaw) {
-                const sess = JSON.parse(sessionRaw);
-                if (sess?.user?.id && process.env.JWT_SECRET) {
-                  token = jwt.sign(
-                    {
-                      id: sess.user.id,
-                      tenantId: sess.user.tenantId,
-                      departmentId: sess.user.departmentId || null,
-                      email: sess.user.email,
-                      firstName: sess.user.firstName,
-                      lastName: sess.user.lastName,
-                    },
-                    process.env.JWT_SECRET,
-                    { expiresIn: '8h' }
-                  );
-                  parsedUrl.searchParams.set('token', token);
-                  req.url = `${parsedUrl.pathname}?${parsedUrl.searchParams.toString()}`;
-                }
-              }
-            }
-          }
-        }
-
-        chatWsProxy.upgrade(req, socket, head);
-      } catch (err) {
-        console.error('[gateway] Upgrade error:', err.message);
-        chatWsProxy.upgrade(req, socket, head);
-      }
-    } else {
-      socket.destroy();
+    if (!req.url?.startsWith('/ws')) return socket.destroy();
+    stripIdentityHeaders(req);
+    const token = wsToken(req) ?? bearerToken(req);
+    try {
+      if (!token) throw Object.assign(new Error('missing token'), { status: 401 });
+      await iamAuth.actorFromToken(token);
+    } catch {
+      socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return socket.destroy();
     }
+    return chatWsProxy.upgrade(req, socket, head);
   });
 
   // Graceful shutdown
@@ -520,9 +260,7 @@ async function startServer() {
     logger.info('SIGTERM received — shutting down gracefully');
     stopOutboxPublisher();
     stopWebhookDispatcher();
-    await stopIdentityProjectionConsumer();
     if (typeof graphqlMiddleware.stop === 'function') await graphqlMiddleware.stop();
-    await closeSessionStore();
     await closeRedisClient();
     process.exit(0);
   });

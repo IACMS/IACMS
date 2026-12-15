@@ -23,9 +23,6 @@ import { updateCaseResolver }        from './mutation/updateCase.resolver.js';
 import { closeCaseResolver }         from './mutation/closeCase.resolver.js';
 import { executeTransitionResolver } from './mutation/executeTransition.resolver.js';
 import { createReferralResolver }    from './mutation/createReferral.resolver.js';
-import { inviteUserResolver }        from './mutation/inviteUser.resolver.js';
-import { updateUserResolver }        from './mutation/updateUser.resolver.js';
-import { deactivateUserResolver }    from './mutation/deactivateUser.resolver.js';
 
 export const resolvers = {
   // ─── Custom Scalars ───────────────────────────────────────────────────────
@@ -51,8 +48,5 @@ export const resolvers = {
     closeCase:         closeCaseResolver,
     executeTransition: executeTransitionResolver,
     createReferral:    createReferralResolver,
-    inviteUser:        inviteUserResolver,
-    updateUser:        updateUserResolver,
-    deactivateUser:    deactivateUserResolver,
   },
 };
