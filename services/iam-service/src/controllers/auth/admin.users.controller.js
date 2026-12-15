@@ -4,62 +4,113 @@ import {
   NotFoundError,
   ConflictError,
   ForbiddenError,
-} from '../../../../../shared/common/errors.js';
-import Logger from '../../../../../shared/common/logger.js';
-import { TOPICS } from '../../../../../shared/utils/eventBus.js';
+} from '#iam/iamErrors.js';
+import Logger from '#iam/iamLogger.js';
+import { TOPICS } from '#iam/iamEventBus.js';
 import { validateUpdateUserRequest } from '../../utils/validators.js';
 import { getEventBus } from '../../utils/auth.helpers.js';
 import { allGlobalTenantAdminRoleIds } from '../../utils/globalTenantAdminRole.js';
 import { withAuditClient } from '../../utils/audit.helpers.js';
+import { enqueueIdentitySnapshot } from '../../identityEvents.js';
+import { isReservedAdminRole } from '../../utils/role-slug.js';
+import { hasValidInternalToken } from '../../utils/internalToken.js';
 
 const logger = new Logger('auth-service');
 
 /** Must match seeded platform tenant (`tenants.code`). All `system_admin` accounts belong in this tenant. */
 const PLATFORM_TENANT_CODE = 'ADMIN';
 
+export async function resolveUserScopeWhere(req) {
+  if (req.iamAdminScope) {
+    if (req.iamAdminScope.type === 'platform') {
+      const { tenantId } = req.query || {};
+      return tenantId ? { tenantId: String(tenantId) } : {};
+    }
+    const orgIds = Array.isArray(req.iamAdminScope.organizationIds) ? req.iamAdminScope.organizationIds : [];
+    const conditions = [];
+    if (orgIds.length > 0) {
+      conditions.push({
+        organizationMemberships: {
+          some: {
+            organizationId: { in: orgIds },
+            status: 'active',
+          },
+        },
+      });
+      const orgs = await prisma.iamOrganization.findMany({
+        where: { id: { in: orgIds } },
+        select: { externalId: true },
+      });
+      const extTenantIds = orgs.map((o) => o.externalId).filter(Boolean);
+      if (req.iamAdminScope.tenantId && !extTenantIds.includes(req.iamAdminScope.tenantId)) {
+        extTenantIds.push(req.iamAdminScope.tenantId);
+      }
+      if (extTenantIds.length > 0) {
+        conditions.push({ tenantId: { in: extTenantIds } });
+      }
+    } else if (req.iamAdminScope.tenantId) {
+      conditions.push({ tenantId: req.iamAdminScope.tenantId });
+    }
+    return conditions.length > 1 ? { OR: conditions } : (conditions[0] || { id: '00000000-0000-0000-0000-000000000000' });
+  }
+
+  const tenantId = req.user?.tenantId || (hasValidInternalToken(req) ? req.headers['x-tenant-id'] : null);
+  return tenantId ? { tenantId } : {};
+}
+
 /**
  * GET /auth/users
- * List all users in the admin's tenant.
+ * List all users in the admin's organization scope.
  */
 export async function listUsers(req, res, next) {
   try {
-    const { tenantId } = req.user;
+    const scopeWhere = await resolveUserScopeWhere(req);
+    const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
+    const limit = Math.max(1, Math.min(100, parseInt(req.query?.limit, 10) || 50));
+    const skip = (page - 1) * limit;
 
-    const users = await prisma.user.findMany({
-      where: { tenantId },
-      select: {
-        id: true,
-        email: true,
-        firstName: true,
-        lastName: true,
-        departmentId: true,
-        department: {
-          select: { id: true, code: true, name: true },
+    const [total, users] = await Promise.all([
+      prisma.user.count({ where: scopeWhere }),
+      prisma.user.findMany({
+        where: scopeWhere,
+        take: limit,
+        skip,
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          isActive: true,
+          lastLogin: true,
+          createdAt: true,
+          userRoles: {
+            select: { role: { select: { id: true, name: true } } },
+          },
         },
-        isActive: true,
-        lastLogin: true,
-        createdAt: true,
-        userRoles: {
-          select: { role: { select: { id: true, name: true } } },
-        },
-      },
-      orderBy: { createdAt: 'asc' },
-    });
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
 
     const formatted = users.map(u => ({
       id: u.id,
       email: u.email,
       firstName: u.firstName,
       lastName: u.lastName,
-      departmentId: u.departmentId ?? null,
-      department: u.department ?? null,
       isActive: u.isActive,
       lastLogin: u.lastLogin,
       createdAt: u.createdAt,
       role: u.userRoles?.[0]?.role ?? null,
     }));
 
-    res.json({ users: formatted });
+    res.json({
+      users: formatted,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit),
+      },
+    });
   } catch (error) {
     next(error);
   }
@@ -67,15 +118,15 @@ export async function listUsers(req, res, next) {
 
 /**
  * GET /auth/users/:id
- * Get a single user (must belong to the admin's tenant).
+ * Get a single user (must belong to the admin's tenant, or any if platform admin).
  */
 export async function getUser(req, res, next) {
   try {
-    const { tenantId } = req.user;
+    const scopeWhere = await resolveUserScopeWhere(req);
     const { id } = req.params;
 
     const user = await prisma.user.findFirst({
-      where: { id, tenantId },
+      where: { id, ...scopeWhere },
       select: {
         id: true,
         email: true,
@@ -110,30 +161,23 @@ export async function getUser(req, res, next) {
  */
 export async function updateUser(req, res, next) {
   try {
-    const { tenantId } = req.user;
+    const scopeWhere = await resolveUserScopeWhere(req);
     const { id } = req.params;
 
     const fields = validateUpdateUserRequest(req.body);
 
     const existing = await prisma.user.findFirst({
-      where: { id, tenantId },
-      select: { id: true, firstName: true, lastName: true, email: true, phone: true, isActive: true, departmentId: true },
+      where: { id, ...scopeWhere },
+      select: { id: true, tenantId: true, firstName: true, lastName: true, email: true, phone: true, isActive: true },
     });
     if (!existing) throw new NotFoundError('User not found');
 
+    const effectiveTenantId = existing.tenantId || req.user?.tenantId || null;
     if (fields.email && fields.email !== existing.email) {
       const conflict = await prisma.user.findFirst({
-        where: { tenantId, email: fields.email, id: { not: id } },
+        where: { ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}), email: fields.email, id: { not: id } },
       });
       if (conflict) throw new ConflictError('Email is already in use within this tenant');
-    }
-
-    // Validate departmentId belongs to the same tenant if provided
-    if (fields.departmentId) {
-      const dept = await prisma.department.findFirst({
-        where: { id: fields.departmentId, tenantId, isActive: true },
-      });
-      if (!dept) throw new NotFoundError('Department not found in this tenant');
     }
 
     const updated = await prisma.user.update({
@@ -146,8 +190,6 @@ export async function updateUser(req, res, next) {
         lastName: true,
         phone: true,
         isActive: true,
-        departmentId: true,
-        department: { select: { id: true, code: true, name: true } },
       },
     });
 
@@ -160,15 +202,16 @@ export async function updateUser(req, res, next) {
     }
 
     const bus = getEventBus();
+    await enqueueIdentitySnapshot(updated.id);
     if (bus) {
-      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId, action: 'updated', fields: keys })
+      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId: effectiveTenantId, action: 'updated', fields: keys })
         .catch(err => logger.warn('Failed to publish user.updated event', { error: err.message }));
       bus
         .publish(
           TOPICS.AUDIT_LOG,
           withAuditClient(
             {
-              tenantId,
+              tenantId: effectiveTenantId,
               entityType: 'user',
               entityId: id,
               action: 'user_updated_by_admin',
@@ -196,27 +239,30 @@ export async function updateUser(req, res, next) {
  */
 export async function assignRole(req, res, next) {
   try {
-    const { tenantId } = req.user;
+    const scopeWhere = await resolveUserScopeWhere(req);
     const { id } = req.params;
     const { roleId } = req.body || {};
 
     if (!roleId) throw new ValidationError('roleId is required');
 
-    const user = await prisma.user.findFirst({ where: { id, tenantId } });
+    const user = await prisma.user.findFirst({ where: { id, ...scopeWhere } });
     if (!user) throw new NotFoundError('User not found');
 
     const role = await prisma.role.findFirst({
-      where: { id: roleId, OR: [{ tenantId }, { tenantId: null }] },
+      where: { id: roleId, OR: [{ tenantId: user.tenantId }, { tenantId: null }] },
     });
     if (!role) throw new NotFoundError('Role not found or not accessible in this tenant');
 
-    if (role.name === 'system_admin') {
+    if (isReservedAdminRole(role)) {
       // Multiple system_admin users are allowed; each must live in the platform (ADMIN) tenant.
       // Only an existing system_admin may grant this role (no self-serve promotion from org admins).
       const callerRoleIds = Array.isArray(req.user.roles) ? req.user.roles : [];
       const callerRoles = await prisma.role.findMany({ where: { id: { in: callerRoleIds } } });
-      if (!callerRoles.some((r) => r.name === 'system_admin')) {
-        throw new ForbiddenError('Only system administrators may assign the system_admin role');
+      const callerIsAdmin = req.iamAdminScope
+        ? req.iamAdminScope.type === 'platform'
+        : callerRoles.some((r) => isReservedAdminRole(r));
+      if (!callerIsAdmin) {
+        throw new ForbiddenError('Only system administrators may assign reserved administrator roles');
       }
       const targetTenant = await prisma.tenant.findUnique({
         where: { id: user.tenantId },
@@ -229,14 +275,17 @@ export async function assignRole(req, res, next) {
       }
     }
 
+    const priorRole = await prisma.userRole.findFirst({ where: { userId: id } });
+
     await prisma.$transaction([
       prisma.userRole.deleteMany({ where: { userId: id } }),
       prisma.userRole.create({ data: { userId: id, roleId } }),
     ]);
 
+    const effectiveTenantId = user.tenantId || req.user?.tenantId || null;
     const bus = getEventBus();
     if (bus) {
-      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId, action: 'role_assigned', roleId })
+      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId: effectiveTenantId, action: 'role_assigned', roleId })
         .catch(err => logger.warn('Failed to publish user.updated event', { error: err.message }));
     }
 
@@ -246,7 +295,7 @@ export async function assignRole(req, res, next) {
           TOPICS.AUDIT_LOG,
           withAuditClient(
             {
-              tenantId,
+              tenantId: effectiveTenantId,
               entityType: 'user',
               entityId: id,
               action: 'role_assigned',
@@ -305,23 +354,26 @@ async function isLastTenantAdmin(userId, tenantId) {
  */
 export async function deactivateUser(req, res, next) {
   try {
-    const { tenantId, id: adminId } = req.user;
+    const scopeWhere = await resolveUserScopeWhere(req);
+    const adminId = req.user?.id;
     const { id } = req.params;
 
     if (id === adminId) throw new ValidationError('You cannot deactivate your own account');
 
-    const user = await prisma.user.findFirst({ where: { id, tenantId } });
+    const user = await prisma.user.findFirst({ where: { id, ...scopeWhere } });
     if (!user) throw new NotFoundError('User not found');
 
-    if (await isLastTenantAdmin(id, tenantId)) {
+    const effectiveTenantId = user.tenantId || req.user?.tenantId || null;
+    if (effectiveTenantId && (await isLastTenantAdmin(id, effectiveTenantId))) {
       throw new ValidationError('Cannot deactivate the last active tenant administrator of this tenant');
     }
 
     await prisma.user.update({ where: { id }, data: { isActive: false } });
+    await enqueueIdentitySnapshot(id);
 
     const bus = getEventBus();
     if (bus) {
-      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId, action: 'deactivated' })
+      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId: effectiveTenantId, action: 'deactivated' })
         .catch(err => logger.warn('Failed to publish user.updated event', { error: err.message }));
     }
 
@@ -331,7 +383,7 @@ export async function deactivateUser(req, res, next) {
           TOPICS.AUDIT_LOG,
           withAuditClient(
             {
-              tenantId,
+              tenantId: effectiveTenantId,
               entityType: 'user',
               entityId: id,
               action: 'user_deactivated',
@@ -359,17 +411,20 @@ export async function deactivateUser(req, res, next) {
  */
 export async function reactivateUser(req, res, next) {
   try {
-    const { tenantId } = req.user;
+    const scopeWhere = await resolveUserScopeWhere(req);
     const { id } = req.params;
 
-    const user = await prisma.user.findFirst({ where: { id, tenantId } });
+    const user = await prisma.user.findFirst({ where: { id, ...scopeWhere } });
     if (!user) throw new NotFoundError('User not found');
 
+    const effectiveTenantId = user.tenantId || req.user?.tenantId || null;
+
     await prisma.user.update({ where: { id }, data: { isActive: true } });
+    await enqueueIdentitySnapshot(id);
 
     const bus = getEventBus();
     if (bus) {
-      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId, action: 'reactivated' })
+      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId: effectiveTenantId, action: 'reactivated' })
         .catch(err => logger.warn('Failed to publish user.updated event', { error: err.message }));
     }
 
@@ -379,7 +434,7 @@ export async function reactivateUser(req, res, next) {
           TOPICS.AUDIT_LOG,
           withAuditClient(
             {
-              tenantId,
+              tenantId: effectiveTenantId,
               entityType: 'user',
               entityId: id,
               action: 'user_reactivated',
@@ -408,15 +463,17 @@ export async function reactivateUser(req, res, next) {
  */
 export async function deleteUser(req, res, next) {
   try {
-    const { tenantId, id: adminId } = req.user;
+    const scopeWhere = await resolveUserScopeWhere(req);
+    const adminId = req.user?.id;
     const { id } = req.params;
 
     if (id === adminId) throw new ValidationError('You cannot delete your own account');
 
-    const user = await prisma.user.findFirst({ where: { id, tenantId } });
+    const user = await prisma.user.findFirst({ where: { id, ...scopeWhere } });
     if (!user) throw new NotFoundError('User not found');
 
-    if (await isLastTenantAdmin(id, tenantId)) {
+    const effectiveTenantId = user.tenantId || req.user?.tenantId || null;
+    if (effectiveTenantId && (await isLastTenantAdmin(id, effectiveTenantId))) {
       throw new ValidationError('Cannot delete the last active tenant administrator of this tenant');
     }
 
@@ -432,10 +489,11 @@ export async function deleteUser(req, res, next) {
         isActive: false,
       },
     });
+    await enqueueIdentitySnapshot(id, 'deleted');
 
     const bus = getEventBus();
     if (bus) {
-      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId, action: 'deleted' })
+      bus.publish(TOPICS.USER_UPDATED, { userId: id, tenantId: effectiveTenantId, action: 'deleted' })
         .catch(err => logger.warn('Failed to publish user.updated event', { error: err.message }));
     }
 
@@ -445,7 +503,7 @@ export async function deleteUser(req, res, next) {
           TOPICS.AUDIT_LOG,
           withAuditClient(
             {
-              tenantId,
+              tenantId: effectiveTenantId,
               entityType: 'user',
               entityId: id,
               action: 'user_deleted',

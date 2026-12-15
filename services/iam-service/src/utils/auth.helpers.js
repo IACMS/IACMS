@@ -9,15 +9,15 @@
 
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import EventBus from '../../../../shared/utils/eventBus.js';
-import Logger from '../../../../shared/common/logger.js';
+import EventBus from '#iam/iamEventBus.js';
+import Logger from '#iam/iamLogger.js';
 
 const logger = new Logger('auth-service');
 
-if (!process.env.JWT_SECRET) {
+if (!process.env.JWT_SECRET && process.env.NODE_ENV !== 'test') {
   throw new Error('[auth-helpers] JWT_SECRET environment variable is required. Generate with: openssl rand -base64 64');
 }
-export const JWT_SECRET = process.env.JWT_SECRET;
+export const JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret-minimum-32-chars-long-for-testing-only!';
 
 export const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '24h';
 export const JWT_REFRESH_EXPIRES_IN = process.env.JWT_REFRESH_EXPIRES_IN || '7d';
@@ -41,26 +41,35 @@ export function getEventBus() {
 
 /**
  * Generate a signed access token and refresh token for a user.
- * @param {{ id: string, tenantId: string, departmentId?: string | null, email: string, mustChangePassword?: boolean }} user
+ * @param {{ id: string, tenantId: string, email: string, mustChangePassword?: boolean }} user
  * @param {string[]} [roleIds] — RBAC role UUIDs (forwarded as x-user-roles by the gateway)
  */
 export function generateTokens(user, roleIds = []) {
   const jti = crypto.randomUUID();
+  const refreshJti = crypto.randomUUID();
 
   const payload = {
     jti,
     id: user.id,
     tenantId: user.tenantId,
-    departmentId: user.departmentId ?? null,
     email: user.email,
     mustChangePassword: user.mustChangePassword ?? false,
     roles: roleIds,
+    type: 'access',
   };
 
   const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
-  const refreshToken = jwt.sign({ id: user.id }, JWT_SECRET, { expiresIn: JWT_REFRESH_EXPIRES_IN });
+  const refreshToken = jwt.sign({ id: user.id, jti: refreshJti, type: 'refresh' }, JWT_SECRET, { expiresIn: JWT_REFRESH_EXPIRES_IN });
 
   return { accessToken, refreshToken };
+}
+
+export function generateToken(payload) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
+}
+
+export function generateRefreshToken(payload) {
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_REFRESH_EXPIRES_IN });
 }
 
 /**

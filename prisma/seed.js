@@ -217,6 +217,7 @@ async function clearDatabase() {
     prisma.caseSequence.deleteMany(),
     prisma.userRole.deleteMany(),
     prisma.rolePermission.deleteMany(),
+    prisma.identityProjection.deleteMany(),
     prisma.user.deleteMany(),
     prisma.department.deleteMany(),
     prisma.role.deleteMany(),
@@ -317,6 +318,10 @@ async function createReferralIntakeWorkflow({ tenantId, createdBy }) {
 }
 
 async function main() {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Seed scripts cannot run in production environments.');
+  }
+
   console.log('🌱 Starting Portal Seed (Active & Actionable Cases Edition)...\n');
 
   await clearDatabase();
@@ -362,7 +367,8 @@ async function main() {
     },
   });
 
-  const passwordHash = await bcrypt.hash('password123', 10);
+  const seedPassword = process.env.SEED_DEFAULT_PASSWORD || process.env.SEED_ADMIN_PASSWORD || process.env.SEED_PASSWORD || 'password123';
+  const passwordHash = await bcrypt.hash(seedPassword, 10);
   const platformUser = await prisma.user.create({
     data: {
       id: SYSTEM_USER_ID,
@@ -374,12 +380,23 @@ async function main() {
       lastName: 'Administrator',
       isActive: true,
       isEmailVerified: true,
-      mustChangePassword: false,
+      mustChangePassword: process.env.SEED_ADMIN_MUST_CHANGE_PASSWORD === 'true',
       lastLogin: daysAgo(1),
     },
   });
   await prisma.userRole.create({
     data: { userId: platformUser.id, roleId: ROLE_SYSTEM_ADMIN_ID, assignedBy: platformUser.id },
+  });
+  await prisma.identityProjection.create({
+    data: {
+      subjectId: platformUser.id,
+      tenantId: platformUser.tenantId,
+      email: platformUser.email,
+      firstName: platformUser.firstName,
+      lastName: platformUser.lastName,
+      isActive: true,
+      iamVersion: 1,
+    },
   });
   console.log('✅ Platform tenant (ADMIN) created\n');
 
@@ -450,7 +467,7 @@ async function main() {
           lastName: s.last,
           isActive: true,
           isEmailVerified: true,
-          mustChangePassword: false,
+          mustChangePassword: process.env.SEED_ADMIN_MUST_CHANGE_PASSWORD === 'true',
           lastLogin: hoursAgo(Math.floor(Math.random() * 5) + 1),
         },
       });
@@ -459,6 +476,18 @@ async function main() {
           data: { userId: user.id, roleId, assignedBy: platformUser.id },
         });
       }
+      await prisma.identityProjection.create({
+        data: {
+          subjectId: user.id,
+          tenantId: user.tenantId,
+          email: user.email,
+          firstName: user.firstName,
+          lastName: user.lastName,
+          departmentId: user.departmentId ?? null,
+          isActive: true,
+          iamVersion: 1,
+        },
+      });
       tenantUsers.push(user);
       seededUsers.push({ tenantCode: tenant.code, email, password: 'password123', roles: s.roles });
     }
@@ -924,6 +953,33 @@ async function main() {
     });
   }
   console.log('Service retention policies seeded.');
+
+  // ── Seed Official IACMS Portal OAuth Client ──
+  await prisma.oAuthClient.upsert({
+    where: { clientId: 'iacms_portal' },
+    update: {
+      name: 'IACMS Case Management Portal',
+      redirectUris: ['http://localhost:5173/auth/callback', 'http://localhost:3000/auth/callback'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+      responseTypes: ['code'],
+      scope: 'openid profile email roles cases:read cases:create cases:update files:read files:upload',
+      targetAudience: 'https://cases.iacms.gov/api',
+      tokenEndpointAuthMethod: 'none',
+      isActive: true,
+    },
+    create: {
+      clientId: 'iacms_portal',
+      name: 'IACMS Case Management Portal',
+      redirectUris: ['http://localhost:5173/auth/callback', 'http://localhost:3000/auth/callback'],
+      grantTypes: ['authorization_code', 'refresh_token'],
+      responseTypes: ['code'],
+      scope: 'openid profile email roles cases:read cases:create cases:update files:read files:upload',
+      targetAudience: 'https://cases.iacms.gov/api',
+      tokenEndpointAuthMethod: 'none',
+      isActive: true,
+    },
+  });
+  console.log('Official iacms_portal OAuth client seeded.');
 
   console.log('═'.repeat(60));
   console.log('🎉 Database updated! All case actions and workflow step transitions are UNBLOCKED.\n');

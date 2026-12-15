@@ -15,6 +15,7 @@ import {
 import { getRoles, getRole, createRole, updateRole, deleteRole } from '../controllers/role.controller.js';
 import { getPermissions, getPermission } from '../controllers/permission.controller.js';
 import { authenticateToken, requirePasswordChange } from '../middleware/auth.middleware.js';
+import { authenticateAdminRequest } from '../middleware/admin-auth.middleware.js';
 
 const router = express.Router();
 
@@ -37,26 +38,26 @@ router.get('/profile',                 authenticateToken, requirePasswordChange,
 router.patch('/profile',               authenticateToken, requirePasswordChange, updateProfile);
 
 // ── Admin: create user ────────────────────────────────────────────────────
-router.post('/users/create',    authenticateToken, requirePasswordChange, createUser);
+router.post('/users/create',    authenticateAdminRequest, createUser);
 
 // ── Admin: user management ────────────────────────────────────────────────
-router.get('/users',                    authenticateToken, requirePasswordChange, listUsers);
-router.get('/users/:id',                authenticateToken, requirePasswordChange, getUser);
-router.patch('/users/:id',              authenticateToken, requirePasswordChange, updateUser);
-router.patch('/users/:id/role',         authenticateToken, requirePasswordChange, assignRole);
-router.patch('/users/:id/deactivate',   authenticateToken, requirePasswordChange, deactivateUser);
-router.patch('/users/:id/reactivate',   authenticateToken, requirePasswordChange, reactivateUser);
-router.delete('/users/:id',             authenticateToken, requirePasswordChange, deleteUser);
+router.get('/users',                    authenticateAdminRequest, listUsers);
+router.get('/users/:id',                authenticateAdminRequest, getUser);
+router.patch('/users/:id',              authenticateAdminRequest, updateUser);
+router.patch('/users/:id/role',         authenticateAdminRequest, assignRole);
+router.patch('/users/:id/deactivate',   authenticateAdminRequest, deactivateUser);
+router.patch('/users/:id/reactivate',   authenticateAdminRequest, reactivateUser);
+router.delete('/users/:id',             authenticateAdminRequest, deleteUser);
 
 // ── Roles (accessible via /api/v1/auth/roles) ────────────────────────────
-router.get('/roles',            authenticateToken, requirePasswordChange, getRoles);
-router.get('/roles/:id',        authenticateToken, requirePasswordChange, getRole);
-router.post('/roles',           authenticateToken, requirePasswordChange, createRole);
-router.put('/roles/:id',        authenticateToken, requirePasswordChange, updateRole);
-router.delete('/roles/:id',     authenticateToken, requirePasswordChange, deleteRole);
+router.get('/roles',            authenticateAdminRequest, getRoles);
+router.get('/roles/:id',        authenticateAdminRequest, getRole);
+router.post('/roles',           authenticateAdminRequest, createRole);
+router.put('/roles/:id',        authenticateAdminRequest, updateRole);
+router.delete('/roles/:id',     authenticateAdminRequest, deleteRole);
 
 // ── Permissions (accessible via /api/v1/auth/permissions) ────────────────
-router.get('/permissions',      authenticateToken, requirePasswordChange, getPermissions);
-router.get('/permissions/:id',  authenticateToken, requirePasswordChange, getPermission);
+router.get('/permissions',      authenticateAdminRequest, getPermissions);
+router.get('/permissions/:id',  authenticateAdminRequest, getPermission);
 
 export default router;
