@@ -120,7 +120,7 @@ progress, `[x]` done.
       `attachPeople`); partner GraphQL person relations read the directory too.
 
 ### P5 Remove iam-service
-- [ ] Delete `services/iam-service`. Update the compose files (dev and prod), CI, the root workspaces, `.env.example`
+- [x] Delete `services/iam-service`. Update the compose files (dev and prod), CI, the root workspaces, `.env.example`
       files and docs.
 
 ### P6 Web client (Client-main)
@@ -155,3 +155,6 @@ progress, `[x]` done.
   Old shared auth modules (verifyOAuthToken, requireInternalRequest, gatewayIdentity, …) go with iam-service in P5.
 - 2026-12-15: P4 done. All migrations apply to an empty Postgres; the remaining drift is the v1 identity tables (dropped after
   cutover) and older trigram/file-FK differences. SQL role keys verified equal to the v1→v2 tool's keys. Seed runs.
+- 2026-12-15: P5 done. iam-service, its CI workflow and the old shared auth modules are gone; compose (dev + prod overlay,
+  IAM settings required in prod), Dockerfiles, CI env, root scripts (chat-service tests now in test:services),
+  lockfile, env examples and README updated; obsolete auth docs removed. `npm run test:all` green.

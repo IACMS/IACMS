@@ -9,7 +9,6 @@ COPY services/api-gateway/package*.json ./services/api-gateway/
 COPY services/audit-service/package*.json ./services/audit-service/
 COPY services/case-engine-service/package*.json ./services/case-engine-service/
 COPY services/file-service/package*.json ./services/file-service/
-COPY services/iam-service/package*.json ./services/iam-service/
 COPY services/integration-service/package*.json ./services/integration-service/
 COPY services/notification-service/package*.json ./services/notification-service/
 COPY services/chat-service/package*.json ./services/chat-service/

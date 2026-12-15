@@ -20,7 +20,6 @@
     "dotenv": "^17.2.3",
     "express": "^5.2.1",
     "ioredis": "^5.10.0",
-    "jsonwebtoken": "^9.0.2",
     "kafkajs": "^2.2.4",
     "prisma": "^6.0.0",
     "ws": "^8.18.0"

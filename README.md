@@ -12,7 +12,7 @@ A **multi-tenant microservices** backend for managing cases across government or
 | Framework | Express.js 5.x |
 | Database | PostgreSQL 15 |
 | ORM | Prisma 6.x |
-| Sessions | Redis (`iacms:sess:*` keys, API Gateway) |
+| Identity | IAM v2 (`IACMS/iam-backend`, OIDC): IACMS verifies IAM access tokens |
 | Events | Apache Kafka |
 | Containerization | Docker & Docker Compose |
 
@@ -22,15 +22,14 @@ A **multi-tenant microservices** backend for managing cases across government or
 
 | Service | Port | Responsibility |
 |---------|------|---------------|
-| API Gateway | 3000 | Single entry point, auth, RBAC, routing |
-| IAM Service | 3001 | Auth (login, JWT, sessions) + RBAC (roles, permissions) |
+| API Gateway | 3000 | Single entry point: IAM token check, route permissions, agency data, staff/roles on IAM, routing |
 | Case Engine Service | 3003 | Cases, workflows, referrals, assignments, transitions |
 | Audit Service | 3006 | `audit.log` ingestion, trails, compliance CSV export |
 | Integration Service | 3007 | Webhooks, external integrations |
 | Notification Service | 3008 | Event-driven email notifications (Kafka consumer) |
 | File Service | 3009 | Uploads, chunked files, virus scan, thumbnails |
 
-Internal microservices are **not intended for direct public access**. In production, only the API gateway is published; the gateway forwards an `x-internal-service-token` on every proxied request.
+Internal microservices are **not intended for direct public access**. In production, only the API gateway is published. The gateway forwards the caller's IAM access token, and every service verifies it again; no service trusts identity headers.
 
 ---
 
@@ -40,7 +39,6 @@ Internal microservices are **not intended for direct public access**. In product
 IACMS/
 ├── services/
 │   ├── api-gateway/
-│   ├── iam-service/              # Auth + RBAC (merged)
 │   ├── case-engine-service/      # Cases + workflows + referrals (merged)
 │   ├── audit-service/
 │   ├── integration-service/
@@ -48,9 +46,10 @@ IACMS/
 │   └── file-service/
 ├── shared/
 │   ├── common/                   # Logger, error classes
-│   ├── middleware/               # Error handler, tenant context, internal request guard
+│   ├── iam/                      # IAM v2: token verification, permissions, directory, people, service tokens
+│   ├── middleware/               # Error handler
 │   ├── contracts/                # Kafka + HTTP fixtures
-│   └── utils/                    # EventBus, production secret validation
+│   └── utils/                    # EventBus
 ├── infrastructure/
 │   ├── docker-compose.yml        # Local / dev (all services)
 │   ├── docker-compose.prod.yml   # Production overlay (gateway-only host ports)
@@ -58,7 +57,6 @@ IACMS/
 ├── prisma/
 ├── docs/
 ├── .github/workflows/ci.yml
-├── IACMS_Auth_Postman_Collection.json
 └── IACMS_Platform_API.postman_collection.json
 ```
 
@@ -116,7 +114,6 @@ docker compose up -d
 npm install
 
 # Start each service (separate terminals)
-cd services/iam-service && npm start
 cd services/case-engine-service && npm start
 cd services/audit-service && npm start
 cd services/integration-service && npm start
@@ -125,7 +122,7 @@ cd services/file-service && npm start
 cd services/api-gateway && npm start
 ```
 
-Copy each service's `.env.example` to `.env` before starting. See `services/api-gateway/.env.example` for gateway URLs.
+Copy each service's `.env.example` to `.env` before starting. Every service needs the IAM settings (`IAM_ISSUER`, `IACMS_API_IDENTIFIER`, …): run IAM v2 and register IACMS in it first, see [docs/IAM_LOCAL_SETUP.md](docs/IAM_LOCAL_SETUP.md).
 
 ### 4. Verify Everything Works
 
@@ -135,55 +132,41 @@ Invoke-RestMethod -Uri "http://localhost:3000/health"
 
 Expected:
 ```json
-{ "status": "ok", "features": { "sessionAuth": true, "jwtAuth": true } }
+{ "status": "ok", "service": "api-gateway", "identity": { "provider": "iam-v2", "issuer": "http://localhost:3001", "audience": "https://api.iacms.local" } }
 ```
 
 ---
 
 ## Authentication
 
-The IAM service is being prepared for use as a central OIDC provider by IACMS and future applications. The extraction is in progress; see the [IAM extraction roadmap](docs/IAM_EXTRACTION_ROADMAP.md) for current boundaries and migration phases, and the [central IdP blueprint](docs/central-idp-architecture-plan.md) for the target integration design.
+IACMS has no accounts or passwords of its own. People sign in at **IAM v2** (`IACMS/iam-backend`) with the
+authorization code flow + PKCE; the web client asks for an access token for the IACMS API and sends it as
+`Authorization: Bearer <token>`. The token names the person (`sub`), the agency (`org_id`) and what they may do
+(`roles`, `permissions`). Partner systems use IAM machine clients (client credentials) or IAM API keys.
 
-The system supports **two authentication methods**:
+- Sign-in, password reset, two-step verification and sessions: IAM's hosted pages.
+- Agencies: IAM organizations subscribed to the IACMS API (the operator approves the subscription).
+- Roles and permissions: managed in IAM; IACMS publishes its permission catalogue (`scripts/iam/sync-catalog.js`).
+- IACMS keeps only its own data about people: the directory copy (names) and departments.
 
-For the central IAM's supported client flows, token rules, audiences, and claims, see the [OIDC integration contract](docs/OIDC_INTEGRATION_CONTRACT.md).
-
-### Session Auth (Web Browsers)
-```
-POST /api/v1/session/login    → sets iacms.sid cookie
-GET  /api/v1/session/status   → check session
-POST /api/v1/session/logout   → destroy session
-POST /api/v1/session/refresh  → extend session
-```
-
-### JWT Auth (API / Mobile)
-```
-POST /api/v1/auth/login       → returns accessToken + refreshToken
-POST /api/v1/auth/register    → create account
-GET  /api/v1/auth/profile     → get profile (Bearer token required)
-POST /api/v1/auth/refresh     → get new access token
-```
+Design and status: [docs/IAM_V2_INTEGRATION_PLAN.md](docs/IAM_V2_INTEGRATION_PLAN.md). IAM's side:
+`iam-backend/docs/OIDC_INTEGRATION_CONTRACT.md` and `AUTHORIZATION.md`.
 
 ---
 
 ## API Endpoints (via Gateway on port 3000)
 
 ```
-POST   /api/v1/auth/login
-POST   /api/v1/auth/register
-GET    /api/v1/auth/profile
-
-POST   /api/v1/session/login
-POST   /api/v1/session/logout
-GET    /api/v1/session/status
-POST   /api/v1/session/refresh
+GET    /api/v1/me                       who is calling (from the IAM token + IACMS directory)
 
 GET    /api/v1/cases
 POST   /api/v1/cases
 GET    /api/v1/cases/:id
 
-GET    /api/v1/rbac/roles
-POST   /api/v1/rbac/user-roles/assign
+GET    /api/v1/staff                    agency staff directory
+POST   /api/v1/staff/invitations        invite (IAM, as the signed-in admin)
+GET    /api/v1/roles                    agency roles (IAM)
+POST   /api/v1/role-assignments         assign a role (IAM, as the signed-in admin)
 
 GET    /api/v1/workflows
 GET    /api/v1/referrals
@@ -191,22 +174,17 @@ GET    /api/v1/tenants/:id/departments
 GET    /api/v1/audit
 GET    /api/v1/integrations
 GET    /api/v1/notifications
+
+POST   /api/v1/iam/webhooks             IAM events (signed by IAM)
+POST   /api/v1/graphql                  partner API (IAM machine tokens)
 ```
 
 ---
 
 ## Testing with Postman
 
-Import the collection: `IACMS_Auth_Postman_Collection.json`
-
-Test credentials:
-```json
-{
-  "email": "admin@test-org.com",
-  "password": "password123",
-  "tenantCode": "TEST-ORG"
-}
-```
+Import `IACMS_Platform_API.postman_collection.json` and set the `Authorization` header to an IAM access token for
+the IACMS API (get one from the web client after signing in, or with a machine client's client credentials).
 
 ---
 
@@ -268,28 +246,25 @@ DATABASE_URL=postgresql://postgres:postgres@localhost:5434/iacms?schema=public
 KAFKA_BROKERS=localhost:9092
 ```
 
-### `services/iam-service/.env`
+### IAM settings (every service)
 ```env
-PORT=3001
-DATABASE_URL=postgresql://postgres:postgres@localhost:5434/iacms?schema=public
-JWT_SECRET=iacms-dev-secret-key-change-in-production
-JWT_EXPIRES_IN=24h
-JWT_REFRESH_EXPIRES_IN=7d
-KAFKA_BROKERS=localhost:9092
+IAM_ISSUER=http://localhost:3001          # exactly IAM's issuer
+IACMS_API_IDENTIFIER=https://api.iacms.local
+IACMS_API_ID=<IACMS API id in IAM>
+IAM_CLIENT_ID=<IACMS backend machine client>
+IAM_CLIENT_SECRET=<its secret>
+IAM_WEBHOOK_SECRET=<IAM webhook secret>   # gateway only
 ```
 
 ### `services/api-gateway/.env`
 ```env
 PORT=3000
-IAM_SERVICE_URL=http://localhost:3001
 CASE_ENGINE_SERVICE_URL=http://localhost:3003
 AUDIT_SERVICE_URL=http://localhost:3006
 INTEGRATION_SERVICE_URL=http://localhost:3007
 NOTIFICATION_SERVICE_URL=http://localhost:3008
 FILE_SERVICE_URL=http://localhost:3009
-SESSION_SECRET=iacms-session-secret-change-in-production
-JWT_SECRET=iacms-dev-secret-key-change-in-production
-SESSION_MAX_AGE=86400
+CHAT_SERVICE_URL=http://localhost:3010
 DATABASE_URL=postgresql://postgres:postgres@localhost:5434/iacms
 CORS_ORIGIN=http://localhost:5173
 KAFKA_BROKERS=localhost:9092
@@ -305,7 +280,7 @@ cd infrastructure
 docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.prod up -d
 ```
 
-Services validate `JWT_SECRET`, `SESSION_SECRET`, and `INTERNAL_SERVICE_TOKEN` at startup when `NODE_ENV=production`.
+The production overlay refuses to start without the IAM settings (`IAM_ISSUER`, `IACMS_API_IDENTIFIER`, `IACMS_API_ID`, `IAM_CLIENT_ID`, `IAM_CLIENT_SECRET`, `IAM_WEBHOOK_SECRET`).
 
 ---
 

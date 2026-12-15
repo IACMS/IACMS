@@ -4,6 +4,15 @@
 # Only the API gateway is published on the host. Internal microservices are reachable
 # only on the Docker network. Postgres / Redis bind to localhost for admin access.
 
+# Identity: IAM v2 (IACMS/iam-backend) runs outside this stack; every IACMS service verifies IAM access tokens for
+# the IACMS API. All settings are required in production (no development defaults).
+x-iam-env: &iam-env
+  IAM_ISSUER: ${IAM_ISSUER:?Set IAM_ISSUER to IAM's issuer URL}
+  IACMS_API_IDENTIFIER: ${IACMS_API_IDENTIFIER:?Set IACMS_API_IDENTIFIER to the IACMS API identifier in IAM}
+  IACMS_API_ID: ${IACMS_API_ID:?Set IACMS_API_ID to the IACMS API id in IAM}
+  IAM_CLIENT_ID: ${IAM_CLIENT_ID:?Set IAM_CLIENT_ID (IACMS backend machine client)}
+  IAM_CLIENT_SECRET: ${IAM_CLIENT_SECRET:?Set IAM_CLIENT_SECRET}
+
 services:
   postgres:
     environment:
@@ -43,11 +52,10 @@ services:
 
   api-gateway:
     environment:
+      <<: *iam-env
+      IAM_WEBHOOK_SECRET: ${IAM_WEBHOOK_SECRET:?Set IAM_WEBHOOK_SECRET (IAM webhook to the gateway)}
       NODE_ENV: production
       CORS_ORIGIN: ${CORS_ORIGIN}
-      JWT_SECRET: ${JWT_SECRET}
-      SESSION_SECRET: ${SESSION_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       REDIS_URL: ${REDIS_URL}
       DATABASE_URL: ${DATABASE_URL}
     ports:
@@ -57,33 +65,33 @@ services:
   case-engine-service:
     ports: []
     environment:
+      <<: *iam-env
       NODE_ENV: production
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
     restart: unless-stopped
 
   audit-service:
     ports: []
     environment:
+      <<: *iam-env
       NODE_ENV: production
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
     restart: unless-stopped
 
   integration-service:
     ports: []
     environment:
+      <<: *iam-env
       NODE_ENV: production
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
     restart: unless-stopped
 
   notification-service:
     ports: []
     environment:
+      <<: *iam-env
       NODE_ENV: production
       APP_URL: ${APP_URL}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@iacms.gov}
@@ -92,22 +100,19 @@ services:
   file-service:
     ports: []
     environment:
+      <<: *iam-env
       NODE_ENV: production
-      JWT_SECRET: ${JWT_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
-      AUTH_SERVICE_URL: ${IAM_SERVICE_URL:?Set IAM_SERVICE_URL to the standalone IAM endpoint}
       VIRUS_SCAN_ENABLED: 'true'
     restart: unless-stopped
 
   file-service-workers:
     environment:
+      <<: *iam-env
       NODE_ENV: production
-      JWT_SECRET: ${JWT_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
@@ -118,17 +123,16 @@ services:
   chat-service:
     ports: []
     environment:
+      <<: *iam-env
       NODE_ENV: production
-      JWT_SECRET: ${JWT_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
     restart: unless-stopped
 
   chat-service-worker:
     environment:
+      <<: *iam-env
       NODE_ENV: production
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
     restart: unless-stopped

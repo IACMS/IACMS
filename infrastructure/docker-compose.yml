@@ -1,3 +1,13 @@
+# Identity: IAM v2 (IACMS/iam-backend) runs outside this stack. Every IACMS service verifies IAM access tokens
+# for the IACMS API; see docs/IAM_LOCAL_SETUP.md. IAM_ISSUER must equal IAM's issuer exactly and be reachable from
+# the containers (host.docker.internal works with Docker Desktop; on Linux the extra_hosts entry maps it).
+x-iam-env: &iam-env
+  IAM_ISSUER: ${IAM_ISSUER:-http://host.docker.internal:3001}
+  IACMS_API_IDENTIFIER: ${IACMS_API_IDENTIFIER:-https://api.iacms.local}
+  IACMS_API_ID: ${IACMS_API_ID:-}
+  IAM_CLIENT_ID: ${IAM_CLIENT_ID:-}
+  IAM_CLIENT_SECRET: ${IAM_CLIENT_SECRET:-}
+
 services:
   # ── Infrastructure ────────────────────────────────────────────────────────
 
@@ -79,63 +89,23 @@ services:
 
   # ── Services ──────────────────────────────────────────────────────────────
 
-  # IAM Service — Auth + OIDC / OAuth 2.0 Provider
-  iam-service:
-    build:
-      context: ../services/iam-service
-      dockerfile: Dockerfile
-    container_name: iacms-iam-service
-    ports:
-      - '127.0.0.1:3001:3001'
-    environment:
-      PORT: 3001
-      DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
-      REDIS_URL: redis://redis:6379
-      KAFKA_BROKERS: kafka:29092
-      JWT_SECRET: ${JWT_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_DEFAULT_RESOURCE: ${OIDC_DEFAULT_RESOURCE:-https://api.iacms.local}
-      OIDC_SUPPORTED_SCOPES: ${OIDC_SUPPORTED_SCOPES:-openid offline_access profile email roles api_key iam:admin files:read files:upload files:delete chat:read chat:write chat:admin audit:read audit:write notifications:send cases:read cases:create cases:update}
-      OIDC_RESOURCE_SCOPES: ${OIDC_RESOURCE_SCOPES:-openid profile email roles api_key iam:admin files:read files:upload files:delete chat:read chat:write chat:admin audit:read audit:write notifications:send cases:read cases:create cases:update}
-      OIDC_COOKIE_SECRET: ${OIDC_COOKIE_SECRET}
-      CLIENT_SECRET_KEY: ${CLIENT_SECRET_KEY}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
-      IAM_ADMIN_AUDIENCE: ${IAM_ADMIN_AUDIENCE:-https://api.iacms.local}
-      IAM_IDENTITY_OUTBOX_ENABLED: ${IAM_IDENTITY_OUTBOX_ENABLED:-false}
-      IAM_ORG_MEMBERSHIPS_ENABLED: ${IAM_ORG_MEMBERSHIPS_ENABLED:-true}
-      IAM_GLOBAL_IDENTITIES_ENABLED: ${IAM_GLOBAL_IDENTITIES_ENABLED:-true}
-      IAM_LEGACY_ORGANIZATION_SYSTEM: ${IAM_LEGACY_ORGANIZATION_SYSTEM:-iacms}
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-    networks:
-      - iacms-network
-
-  # API Gateway — the only service that uses Redis (caching + rate limiting)
   api-gateway:
     build:
       context: ..
       dockerfile: services/api-gateway/Dockerfile
     container_name: iacms-api-gateway
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '127.0.0.1:3000:3000'
     environment:
+      <<: *iam-env
+      IAM_WEBHOOK_SECRET: ${IAM_WEBHOOK_SECRET:-}
       PORT: 3000
       NODE_ENV: ${NODE_ENV:-development}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://localhost:5174}
-      JWT_SECRET: ${JWT_SECRET}
-      SESSION_SECRET: ${SESSION_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
-      IACMS_IDENTITY_PROJECTION_CONSUMER_ENABLED: ${IACMS_IDENTITY_PROJECTION_CONSUMER_ENABLED:-true}
-      IAM_SERVICE_URL: ${IAM_SERVICE_URL:-http://iam-service:3001}
-      AUTH_SERVICE_URL: ${IAM_SERVICE_URL:-http://iam-service:3001}
       CASE_ENGINE_SERVICE_URL: http://case-engine-service:3003
       CASE_SERVICE_URL: http://case-engine-service:3003
       WORKFLOW_SERVICE_URL: http://case-engine-service:3003
@@ -149,16 +119,11 @@ services:
       RATE_LIMIT_MAX_REQUESTS: 100
       RATE_LIMIT_WINDOW_SECONDS: 60
       AUTH_RATE_LIMIT_MAX: 10
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
-      SERVICE_AUDIENCE: ${SERVICE_AUDIENCE:-https://api.iacms.local}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
-      iam-service:
-        condition: service_started
       case-engine-service:
         condition: service_started
       kafka:
@@ -176,16 +141,15 @@ services:
       context: ..
       dockerfile: services/case-engine-service/Dockerfile
     container_name: iacms-case-engine-service
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '127.0.0.1:3003:3003'
     environment:
+      <<: *iam-env
       PORT: 3003
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
-      SERVICE_AUDIENCE: ${CASE_ENGINE_AUDIENCE:-https://cases.iacms.gov/api}
     depends_on:
       postgres:
         condition: service_healthy
@@ -200,16 +164,15 @@ services:
       context: ..
       dockerfile: services/audit-service/Dockerfile
     container_name: iacms-audit-service
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '127.0.0.1:3006:3006'
     environment:
+      <<: *iam-env
       PORT: 3006
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
-      SERVICE_AUDIENCE: ${AUDIT_AUDIENCE:-https://audit.iacms.gov/api}
     depends_on:
       postgres:
         condition: service_healthy
@@ -224,13 +187,15 @@ services:
       context: ..
       dockerfile: services/integration-service/Dockerfile
     container_name: iacms-integration-service
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '127.0.0.1:3007:3007'
     environment:
+      <<: *iam-env
       PORT: 3007
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
       INTEGRATION_SECRET_KEY: ${INTEGRATION_SECRET_KEY}
     depends_on:
       postgres:
@@ -246,19 +211,18 @@ services:
       context: ..
       dockerfile: services/notification-service/Dockerfile
     container_name: iacms-notification-service
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '127.0.0.1:3008:3008'
     env_file:
       - ../services/notification-service/.env
     environment:
+      <<: *iam-env
       PORT: 3008
       KAFKA_BROKERS: kafka:29092
       REDIS_URL: redis://redis:6379
       APP_URL: ${APP_URL:-http://localhost:5173}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
-      SERVICE_AUDIENCE: ${NOTIFICATION_AUDIENCE:-https://notifications.iacms.gov/api}
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:support@iacms.gov}
@@ -276,20 +240,17 @@ services:
       context: ..
       dockerfile: services/chat-service/Dockerfile
     container_name: iacms-chat-service
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '127.0.0.1:3010:3010'
     environment:
+      <<: *iam-env
       PORT: 3010
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
       REDIS_URL: redis://redis:6379
-      JWT_SECRET: ${JWT_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      IAM_SERVICE_URL: ${IAM_SERVICE_URL:-http://iam-service:3001}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
-      SERVICE_AUDIENCE: ${CHAT_AUDIENCE:-https://api.iacms.local}
       FILE_SERVICE_URL: http://file-service:3009
       NOTIFICATION_SERVICE_URL: http://notification-service:3008
     depends_on:
@@ -308,17 +269,16 @@ services:
       context: ..
       dockerfile: services/chat-service/Dockerfile
     container_name: iacms-chat-service-worker
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     command: ['node', 'src/worker.js']
     environment:
+      <<: *iam-env
       NODE_ENV: ${NODE_ENV:-development}
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
       REDIS_URL: redis://redis:6379
       NOTIFICATION_SERVICE_URL: http://notification-service:3008
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      IAM_SERVICE_URL: ${IAM_SERVICE_URL:-http://iam-service:3001}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
     depends_on:
       postgres:
         condition: service_healthy
@@ -387,20 +347,17 @@ services:
       dockerfile: services/file-service/Dockerfile
       target: http
     container_name: iacms-file-service
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - '127.0.0.1:3009:3009'
     environment:
+      <<: *iam-env
       PORT: 3009
       NODE_ENV: development
       WORKER_MODE: embedded
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
-      JWT_SECRET: ${JWT_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      AUTH_SERVICE_URL: ${IAM_SERVICE_URL:-http://iam-service:3001}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
-      SERVICE_AUDIENCE: ${FILE_AUDIENCE:-https://files.iacms.gov/api}
       REDIS_URL: redis://redis:6379
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: minio
@@ -438,16 +395,14 @@ services:
       dockerfile: services/file-service/Dockerfile
       target: workers
     container_name: iacms-file-service-workers
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
+      <<: *iam-env
       NODE_ENV: development
       WORKER_MODE: standalone
       DATABASE_URL: postgresql://postgres:postgres@iacms-postgres:5432/iacms?schema=public
       KAFKA_BROKERS: kafka:29092
-      JWT_SECRET: ${JWT_SECRET}
-      INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN}
-      AUTH_SERVICE_URL: ${IAM_SERVICE_URL:-http://iam-service:3001}
-      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:3001}
-      OIDC_JWKS_JSON: ${OIDC_JWKS_JSON}
       REDIS_URL: redis://redis:6379
       STORAGE_PROVIDER: minio
       MINIO_ENDPOINT: minio
