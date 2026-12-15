@@ -28,7 +28,7 @@ IAM's side of the contract is in `iam-backend/docs/IACMS_ONBOARDING.md`, `OIDC_I
 | Partners / API keys | IAM machine clients (`client_credentials`) or IAM API keys. The token tells machines apart (`sub` = `client_id`). IACMS's own API key store goes. |
 | Emails about accounts | IAM sends them (invitations, password, verification). IACMS's consumers for those topics go. |
 
-## IAM changes (iam-backend, generic: no IACMS names in IAM's code)
+## IAM changes (iam-backend, generic: no IACMS names in IAM's code) — done on `feature/app-directory` (`5960c21`)
 
 IAM has no endpoint that lets an app read the people of the organizations that use its API. IACMS needs one for
 assignee pickers and its staff screen.
@@ -80,12 +80,13 @@ progress, `[x]` done.
       consumer.
 - [x] Forward the caller's `Authorization` header to services, and nothing else identity-related.
 - [x] WebSocket `/ws`: the IAM token in `Sec-WebSocket-Protocol` (or `?token=`), verified.
-- [ ] Agencies: `tenants` stays as the IACMS agency registry keyed by `org_id`. A row is created on first sight
-      (`org_name`/`org_slug`) or by `api_subscription.approved`. A short `code` is still used for case numbers.
-- [ ] Staff and roles API for the IACMS screens: `/api/v1/staff`, `/api/v1/roles`, `/api/v1/role-assignments`,
+- [x] Agencies: `tenants` stays as the IACMS agency registry keyed by `org_id`. Rows come from IAM's subscribers
+      (webhook `api_subscription.approved` + reconcile); the short `code` (case numbers) is derived from the IAM slug.
+- [x] Staff and roles API for the IACMS screens: `/api/v1/staff`, `/api/v1/roles`, `/api/v1/role-assignments`,
       backed by IAM (I-1, I-2 and the role API) with `IAM-Actor-Token`. Department assignment stays local.
-- [ ] Webhook receiver `POST /api/v1/iam/webhooks`: verify, deduplicate on `IAM-Event-Id`, update the directory,
-      flag workflows on `role.deleted`.
+- [x] Webhook receiver `POST /api/v1/iam/webhooks`: verify, deduplicate on `IAM-Event-Id`, update the directory.
+      Periodic reconcile (`IAM_DIRECTORY_RECONCILE_MS`, default 15 min): IAM sends user events only to the user's own
+      organizations. `role.deleted` → flag workflows: hook in place, wired in P3 (role keys).
 - [x] GraphQL partner API: machine tokens. Scopes come from the token's `scope`; the actor is the client. The
       partner mutations `inviteUser`, `updateUser` and `deactivateUser` are removed (people are managed in IAM).
 - [x] Rewrite the gateway tests (93 passing; `tests/iam-only.guard.test.js` keeps sessions, signing secrets, the
@@ -144,3 +145,5 @@ progress, `[x]` done.
 - 2026-12-15: P2b done: agency module in the gateway (agency record, branding, logo, departments, platform settings,
   flags, announcements, tickets, quotas, dashboard and stats from IACMS data). Suspending an agency is now an IACMS-only
   switch; accounts are IAM's. 107 gateway tests.
+- 2026-12-15: IAM I-1/I-2 done (iam-backend `feature/app-directory`, full gate green). P2 gateway done: directory sync
+  (agencies + staff from IAM), signed webhook receiver, staff/roles API on IAM with the admin's token. 118 gateway tests.

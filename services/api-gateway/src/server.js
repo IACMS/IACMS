@@ -35,7 +35,10 @@ import { stripIdentityHeaders, bearerToken } from '../../../shared/iam/index.js'
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
 
-const { iamConfig, iamAuth, withDepartment } = await import('./iam.js');
+const { iamConfig, iamAuth, withDepartment, iamApi, directorySync, webhookSecrets } = await import('./iam.js');
+const { createIamWebhookRouter } = await import('./iam/webhooks.routes.js');
+const { createStaffRouter } = await import('./iam/staff.routes.js');
+const { default: prisma } = await import('./config/database.js');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -137,6 +140,11 @@ async function startServer() {
     });
   });
 
+  // IAM events (signed by IAM, no token): directory and agency registry updates.
+  if (directorySync) {
+    app.use('/api/v1/iam/webhooks', createIamWebhookRouter({ secrets: webhookSecrets, sync: directorySync, db: prisma }));
+  }
+
   // Agency logos are public branding (shown before sign-in).
   app.use('/api/v1/tenants/assets', logoAssets());
 
@@ -194,6 +202,9 @@ async function startServer() {
     res.json({ at: new Date().toISOString(), gateway: { ok: true, service: 'api-gateway' }, probes: await probeServices() });
   });
 
+  // ── Staff and roles of the caller's agency (IAM on behalf of the signed-in admin; departments local) ──
+  if (iamApi && iamConfig.apiId) app.use('/api/v1', createStaffRouter({ iam: iamApi, apiId: iamConfig.apiId, sync: directorySync }));
+
   // ── IACMS agency data (moved from the v1 identity service) ──────────────
   app.use('/api/v1/tenants', createTenantsRouter());
   app.use('/api/v1/platform', createPlatformRouter({ probeServices, onAgencyStatusChanged: (id) => agencyStatus.forget(id) }));
@@ -236,6 +247,18 @@ async function startServer() {
   // Start background workers
   startOutboxPublisher();
   startWebhookDispatcher();
+  let reconcileTimer = null;
+  if (directorySync) {
+    const every = Number(process.env.IAM_DIRECTORY_RECONCILE_MS || 15 * 60_000);
+    const run = () => directorySync.reconcile()
+      .then((r) => logger.info('IAM directory reconciled', r))
+      .catch((err) => logger.error('IAM directory reconcile failed', { error: err.message }));
+    setTimeout(run, 5_000).unref();
+    reconcileTimer = setInterval(run, every);
+    reconcileTimer.unref();
+  } else {
+    logger.warn('IAM directory sync is off: set IAM_CLIENT_ID, IAM_CLIENT_SECRET and IACMS_API_ID');
+  }
 
   const httpServer = app.listen(PORT, () => {
     logger.info(`API Gateway running on port ${PORT}`, { identity: 'iam-v2', issuer: iamConfig.issuer });
@@ -273,6 +296,7 @@ async function startServer() {
     logger.info('SIGTERM received — shutting down gracefully');
     stopOutboxPublisher();
     stopWebhookDispatcher();
+    if (reconcileTimer) clearInterval(reconcileTimer);
     if (typeof graphqlMiddleware.stop === 'function') await graphqlMiddleware.stop();
     await closeRedisClient();
     process.exit(0);

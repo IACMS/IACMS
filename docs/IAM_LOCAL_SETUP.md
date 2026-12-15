@@ -27,7 +27,8 @@ Signed in to the IAM console as the operator's owner:
    - Redirect URI: `http://localhost:5174/auth/callback`. Post-logout URI: `http://localhost:5174/`.
    - Login policy: `member_select`. Grant types: `authorization_code`, `refresh_token`.
 4. **Backend machine client** (confidential, `client_credentials`):
-   - IAM API scopes: `iam:catalog:write iam:authz:read iam:roles:write iam:directory:read`.
+   - IAM API scopes: `iam:catalog:write iam:authz:read iam:roles:write iam:directory:read iam:members:write`
+     (IAM grants them to every confidential machine client; the IACMS backend asks for what each call needs).
    - M2M access to the IACMS API, used for calls between IACMS services.
    - Give it a machine role holding the permissions services need for each other (`cases:read`, `file:upload`, …).
 5. **Webhook** in the operator organization:

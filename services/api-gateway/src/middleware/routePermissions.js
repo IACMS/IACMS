@@ -76,31 +76,7 @@ export const ROUTE_PERMISSIONS = {
   'DELETE:/workflows/:id/transitions/:transitionId': 'workflows:update',
   'POST:/workflows/:id/publish': 'workflows:update',
 
-  // Users
-  'GET:/users': 'users:read',
-
-  // User administration routes
-  'GET:/rbac/users': 'users:read',
-  'GET:/rbac/users/:id': 'users:read',
-
-  // User admin (auth-service, proxied as /api/v1/auth → /auth)
-  'POST:/auth/users/create': 'users:create',
-  'GET:/auth/users': 'users:read',
-  'GET:/auth/users/:id': 'users:read',
-  'PATCH:/auth/users/:id': 'users:update',
-  'PATCH:/auth/users/:id/role': 'roles:assign',
-  'PATCH:/auth/users/:id/deactivate': 'users:update',
-  'PATCH:/auth/users/:id/reactivate': 'users:update',
-  'DELETE:/auth/users/:id': 'users:delete',
-
-  // IACMS-local roles — listing roles is required for workflow/case UIs to show friendly role names.
-  // Allow anyone who can read workflows or users (or formally manage roles) to avoid spurious 403 + global banner.
-  'GET:/rbac/roles': ['users:read', 'workflows:read', 'roles:read'],
-  'POST:/rbac/roles': 'roles:create',
-  'PUT:/rbac/roles/:id': 'roles:update',
-  'DELETE:/rbac/roles/:id': 'roles:delete',
-  'POST:/rbac/user-roles/assign': 'roles:assign',
-  'POST:/rbac/user-roles/revoke': 'roles:assign',
+  // Staff and roles: checked inside src/iam/staff.routes.js (and by IAM for every change).
 
   // Audit
   'GET:/audit': 'audit:read',
