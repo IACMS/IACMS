@@ -49,25 +49,25 @@ Each phase is one commit or a few on the branch, with that phase's tests passing
 progress, `[x]` done.
 
 ### P0 Plan and local setup
-- [ ] This plan.
-- [ ] `scripts/iam/` in IACMS: the permission catalogue and role templates as data (from `prisma/seed.js`), plus
+- [x] This plan.
+- [x] `scripts/iam/` in IACMS: the permission catalogue and role templates as data (from `prisma/seed.js`), plus
       `sync-catalog.js` (SDK `syncCatalog`, dry run first).
-- [ ] Local setup doc: IAM running locally, the operator organization, the IACMS API (identifier), the web client
-      (`member_select`, redirect `http://localhost:5173/auth/callback`), the backend machine client (scopes
+- [x] Local setup doc (`docs/IAM_LOCAL_SETUP.md`): IAM running locally, the operator organization, the IACMS API (identifier), the web client
+      (`member_select`, redirect `http://localhost:5174/auth/callback`), the backend machine client (scopes
       `iam:authz:read iam:roles:write iam:directory:read`, plus M2M access to the IACMS API), a webhook for
       `user.* membership.* role.* role_assignment.* api_subscription.*`.
 
 ### P1 Shared IAM module (`shared/iam/`)
-- [ ] The token verifier (SDK `createVerifier`): issuer, audience = `IACMS_API_IDENTIFIER`, `typ at+jwt`, RS256/PS256/ES256,
+- [x] The token verifier (SDK `createVerifier`): issuer, audience = `IACMS_API_IDENTIFIER`, `typ at+jwt`, RS256/PS256/ES256,
       JWKS from discovery.
-- [ ] Claims → actor: `{ id: sub, tenantId: org_id, roles, permissions, scopes, isMachine, clientId, apiKeyId }`.
+- [x] Claims → actor: `{ id: sub, tenantId: org_id, roles, permissions, scopes, isMachine, clientId, apiKeyId }`.
       `permissions_ref` is resolved through `/authz/permissions`.
-- [ ] Express middleware `authenticate()`, which strips every inbound `x-user-*`, `x-tenant-*`, `x-department-id`,
+- [x] Express middleware `authenticate()`, which strips every inbound `x-user-*`, `x-tenant-*`, `x-department-id`,
       `x-api-key-*` and `x-internal-service-token` header, plus `requirePermission(p | [p…])` with the existing
       wildcard rules.
-- [ ] Department lookup from `identity_projection` (cached).
-- [ ] Machine client for IAM's API and for the IACMS API (calls between services). Webhook signature check.
-- [ ] Unit tests.
+- [x] Department lookup from `identity_projection` (cached).
+- [x] Machine client for IAM's API and for the IACMS API (calls between services). Webhook signature check.
+- [x] Unit tests.
 
 ### P2 Gateway
 - [ ] Replace `auth.middleware.js` (session, HS256, RS256-without-audience, `X-API-Key`) with `shared/iam`.
@@ -129,3 +129,4 @@ progress, `[x]` done.
 
 - 2026-12-15: branch created, current state mapped, decisions recorded (staff screens stay in IACMS on IAM's API;
   one onboarding gate).
+- 2026-12-15: P0 + P1 done. `shared/iam` (verifier, actor, permissions incl. `permissions_ref`, header stripping, service tokens, department lookup) with 22 tests; catalogue + templates in `scripts/iam/catalog.js` (new `cases:admin` replaces the `tenant_admin` role-name check; `apikeys:*` dropped, machine credentials live in IAM). Follow-up for the v1→v2 migration: give former `tenant_admin` holders the `agency_admin` role, since IAM turns that v1 role into an organization role only.
