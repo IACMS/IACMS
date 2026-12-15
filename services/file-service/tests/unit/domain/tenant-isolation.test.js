@@ -16,11 +16,16 @@ describe('File Multi-Tenant Boundary Isolation', () => {
     expect(() => assertFileTenantAccess(file, req)).toThrow('File');
   });
 
-  it('allows cross-tenant access if user has system_admin role', () => {
+  it('does not treat a role name as cross-tenant access (only the file:admin permission)', () => {
     const file = { id: 'file-1', tenantId: 'tenant-a' };
     const req = { user: { id: 'admin-1', tenantId: 'tenant-b', roles: ['system_admin'], permissions: [] } };
 
-    expect(() => assertFileTenantAccess(file, req)).not.toThrow();
+    expect(() => assertFileTenantAccess(file, req)).toThrow('File');
+  });
+
+  it('denies a caller without an agency', () => {
+    const file = { id: 'file-1', tenantId: 'tenant-a' };
+    expect(() => assertFileTenantAccess(file, { user: { id: 'x', permissions: [] } })).toThrow('File');
   });
 
   it('allows cross-tenant access if user has file:admin permission', () => {

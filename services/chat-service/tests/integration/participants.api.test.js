@@ -1,7 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import request from 'supertest';
 
 // Mock database
+// The caller's department comes from the IACMS directory; these tests script the directory table themselves.
+vi.mock('../../../../shared/iam/directory.js', () => ({ createDepartmentLookup: () => async () => null, attachDepartment: () => (_req, _res, next) => next() }));
+
 vi.mock('../../src/config/database.js', () => {
   const tx = {
     chatParticipant: {
@@ -64,19 +67,22 @@ vi.mock('../../src/websocket/pubsub.js', () => ({
 
 import app from '../../src/server.js';
 import prisma from '../../src/config/database.js';
+import { installTestIssuer } from '../../../../shared/tests/helpers/iamTestIssuer.js';
+
+const iamTest = await installTestIssuer();
+prisma.identityProjection ??= { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() };
 
 describe('Participants & Presence API Integration (REST)', () => {
-  const INTERNAL_TOKEN = 'test-internal-token-for-unit-tests';
   const TENANT_ID = '00000000-0000-0000-0000-000000000001';
   const USER_ID = '00000000-0000-0000-0000-000000000002';
   const TARGET_USER_ID = '00000000-0000-0000-0000-000000000003';
   const CONV_ID = 'conv-part-test-300';
 
-  const authHeaders = {
-    'x-internal-service-token': INTERNAL_TOKEN,
-    'x-tenant-id': TENANT_ID,
-    'x-user-id': USER_ID,
-  };
+  // A person of the agency, with an IAM access token (verified by chat-service itself).
+  const authHeaders = {};
+  beforeAll(async () => {
+    authHeaders.authorization = `Bearer ${await iamTest.sign({ sub: USER_ID, org_id: TENANT_ID })}`;
+  });
 
   const ownerParticipantMock = {
     id: 'part-owner-1',
@@ -140,9 +146,8 @@ describe('Participants & Presence API Integration (REST)', () => {
       prisma.chatParticipant.findUnique.mockResolvedValueOnce(null);
 
       // User exists in tenant
-      prisma.user.findFirst.mockResolvedValueOnce({
-        id: TARGET_USER_ID,
-        tenantId: TENANT_ID,
+      prisma.identityProjection.findUnique.mockResolvedValueOnce({
+        subjectId: TARGET_USER_ID,
         firstName: 'Junior',
         lastName: 'Analyst',
         isActive: true,

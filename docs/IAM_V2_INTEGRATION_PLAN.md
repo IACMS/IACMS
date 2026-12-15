@@ -98,13 +98,14 @@ progress, `[x]` done.
       `departments`, …). Agency approval and agency/user registration are not ported: IAM does them.
 
 ### P3 Services
-- [ ] case-engine, audit, notification, file, chat and integration use `shared/iam`. Remove the internal-token
+- [x] case-engine, audit, notification, file, chat and integration use `shared/iam`. Remove the internal-token
       checks, `x-user-*` reads, HS256 fallbacks, the `users` table fallback and hard-coded role-name lists.
-- [ ] case-engine: `allowedRoleIds` → `allowedRoles` (keys). `tenant_admin` checks → a permission.
-- [ ] chat: WebSocket and REST verify the token. Workers call notification and file with the machine token.
-- [ ] notification: recipient from the token only. Remove the account-email consumers (`user.created`,
+- [x] case-engine: `allowedRoleIds` → `allowedRoles` (keys, migration `20261215120000`). `tenant_admin` checks → `cases:admin`.
+- [x] chat: WebSocket and REST verify the token. The worker calls notification-service with the machine token
+      (`createServiceTokenSource`); attachment ownership is a database check.
+- [x] notification: recipient from the token only. Remove the account-email consumers (`user.created`,
       `password.*`, `email.verification.requested`, `tenant.approved`).
-- [ ] audit, notification, integration: fix the tenant scoping gaps found in the review (`?tenantId=`, `userId`
+- [x] audit, notification, integration: fix the tenant scoping gaps found in the review (`?tenantId=`, `userId`
       from body, unscoped reads).
 
 ### P4 Database
@@ -147,3 +148,6 @@ progress, `[x]` done.
   switch; accounts are IAM's. 107 gateway tests.
 - 2026-12-15: IAM I-1/I-2 done (iam-backend `feature/app-directory`, full gate green). P2 gateway done: directory sync
   (agencies + staff from IAM), signed webhook receiver, staff/roles API on IAM with the admin's token. 118 gateway tests.
+- 2026-12-15: P3 done. Services keep reading `x-user-*`/`x-tenant-id` headers, but `iamServiceAuth` strips the caller's and
+  writes them from the verified token. file-service checks IAM permissions only (no scope or role-name shortcuts).
+  Old shared auth modules (verifyOAuthToken, requireInternalRequest, gatewayIdentity, …) go with iam-service in P5.

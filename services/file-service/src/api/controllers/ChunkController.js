@@ -51,7 +51,7 @@ export async function initUpload(req, res, next) {
     const upload = await chunkService.initUpload({
       ...result.data,
       ownerId: req.user.id,
-      tenantId: req.tenantId || req.user?.tenantId || null,
+      tenantId: req.user.tenantId,
     });
 
     logger.info('Upload session created', {

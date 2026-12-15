@@ -2,12 +2,13 @@ import { createConsumer, ensureTopicsExist, TOPICS } from '../config/kafka.js';
 import * as presence from '../websocket/presence.js';
 import * as pubsub from '../websocket/pubsub.js';
 import prisma from '../config/database.js';
+import { loadIamConfig, createServiceTokenSource } from '../../../../shared/iam/index.js';
 
 const NOTIFICATION_SERVICE_URL = process.env.NOTIFICATION_SERVICE_URL || 'http://notification-service:3008';
-if (!process.env.INTERNAL_SERVICE_TOKEN && process.env.NODE_ENV === 'production') {
-  throw new Error('[notification-worker] INTERNAL_SERVICE_TOKEN environment variable is required.');
-}
-const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || 'dev-internal-service-token';
+// Calls to notification-service carry the IACMS backend machine client's IAM token (notification-service accepts
+// notifications for someone only from IACMS services).
+let serviceToken;
+const machineToken = () => (serviceToken ??= createServiceTokenSource(loadIamConfig(process.env, { requireClient: true })))();
 
 
 let isRunning = false;
@@ -159,8 +160,7 @@ async function sendNotificationServiceRequest(payload) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${INTERNAL_SERVICE_TOKEN}`,
-        'x-internal-service-token': INTERNAL_SERVICE_TOKEN,
+        'Authorization': `Bearer ${await machineToken()}`,
       },
       body: JSON.stringify(payload),
     });

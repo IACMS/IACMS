@@ -8,7 +8,7 @@
  *   IAM_CLIENT_SECRET
  *   IAM_WEBHOOK_SECRET      secret of the IAM webhook that calls the gateway (gateway only)
  */
-export function loadIamConfig(env = process.env, { requireClient = false } = {}) {
+export function loadIamConfig(env = process.env, { requireClient = false, requireApiId = false } = {}) {
   const config = {
     issuer: trimSlash(env.IAM_ISSUER),
     audience: env.IACMS_API_IDENTIFIER,
@@ -23,8 +23,8 @@ export function loadIamConfig(env = process.env, { requireClient = false } = {})
   if (requireClient) {
     if (!config.clientId) missing.push('IAM_CLIENT_ID');
     if (!config.clientSecret) missing.push('IAM_CLIENT_SECRET');
-    if (!config.apiId) missing.push('IACMS_API_ID');
   }
+  if (requireApiId && !config.apiId) missing.push('IACMS_API_ID');
   if (missing.length) throw new Error(`[iam] missing settings: ${missing.join(', ')}`);
   return config;
 }

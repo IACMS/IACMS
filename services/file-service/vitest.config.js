@@ -6,8 +6,9 @@ export default defineConfig({
     globals: true,
     env: {
       NODE_ENV: 'test',
-      JWT_SECRET: 'test-jwt-secret-at-least-32-chars-long-file',
-      INTERNAL_SERVICE_TOKEN: 'test-internal-token-for-unit-tests',
+      // shared/iam reads these at start-up; tests never reach IAM.
+      IAM_ISSUER: 'http://iam.test',
+      IACMS_API_IDENTIFIER: 'https://api.iacms.test',
     },
     include: ['tests/**/*.test.js'],
     coverage: {

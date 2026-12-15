@@ -6,8 +6,11 @@ export default defineConfig({
     environment: 'node',
     env: {
       NODE_ENV: 'test',
-      INTERNAL_SERVICE_TOKEN: 'test-internal-token-for-unit-tests',
-      JWT_SECRET: 'test-jwt-secret-at-least-32-chars-long-chat',
+      // shared/iam reads these at start-up; tests never reach IAM.
+      IAM_ISSUER: 'http://iam.test',
+      IACMS_API_IDENTIFIER: 'https://api.iacms.test',
+      IAM_CLIENT_ID: 'c_test',
+      IAM_CLIENT_SECRET: 'test-secret',
     },
     coverage: {
       provider: 'v8',

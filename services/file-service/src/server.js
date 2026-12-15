@@ -16,8 +16,7 @@ import prisma from './config/database.js';
 import config from './config/index.js';
 import Logger from '../../../shared/common/logger.js';
 import { setupSwagger } from '../../../shared/swagger.js';
-import { requireInternalRequest } from '../../../shared/middleware/requireInternalRequest.js';
-import { assertProductionSecrets } from '../../../shared/utils/validateProductionSecrets.js';
+import { iamServiceAuth } from '../../../shared/iam/service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
@@ -88,15 +87,8 @@ app.get('/metrics', (_req, res) => {
   res.send(metrics.toPrometheus());
 });
 
-assertProductionSecrets([
-  { name: 'JWT_SECRET', value: process.env.JWT_SECRET },
-  { name: 'INTERNAL_SERVICE_TOKEN', value: process.env.INTERNAL_SERVICE_TOKEN },
-]);
-
-app.use(requireInternalRequest({
-  skipPaths: ['/health', '/ready', '/metrics', '/api-docs'],
-  allowOAuthBearer: true,
-}));
+// Every request carries an IAM access token for the IACMS API; identity headers come from the verified token only.
+app.use(iamServiceAuth({ prisma }));
 
 app.use('/files', fileRoutes);
 app.use('/uploads', chunkRoutes);

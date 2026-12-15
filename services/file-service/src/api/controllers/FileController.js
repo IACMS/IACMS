@@ -44,15 +44,11 @@ function serializeFile(file) {
 
 export function assertFileTenantAccess(file, req) {
   if (!file || !file.tenantId) return; // Legacy files without tenantId
-  const callerTenantId = req.tenantId || req.user?.tenantId;
+  const callerTenantId = req.user?.tenantId;
   const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-  const roles = Array.isArray(req.user?.roles) ? req.user.roles : [];
-  const isCrossTenantAdmin =
-    roles.includes('system_admin') ||
-    permissions.includes('*') ||
-    permissions.includes('file:admin');
+  const isCrossTenantAdmin = permissions.includes('*') || permissions.includes('file:admin');
 
-  if (!isCrossTenantAdmin && callerTenantId && file.tenantId !== callerTenantId) {
+  if (!isCrossTenantAdmin && file.tenantId !== callerTenantId) {
     throw new NotFoundError('File');
   }
 }
@@ -159,7 +155,7 @@ export async function upload(req, res, next) {
 
           const file = await fileRepo.create({
             id: fileId,
-            tenantId: req.tenantId || req.user?.tenantId || null,
+            tenantId: req.user.tenantId,
             service: validatedFields.service,
             module: validatedFields.module,
             ownerId: req.user.id,
@@ -307,7 +303,7 @@ export async function uploadBatch(req, res, next) {
 
           const file = await fileRepo.create({
             id: fileId,
-            tenantId: req.tenantId || req.user?.tenantId || null,
+            tenantId: req.user.tenantId,
             service: validatedFields.service,
             module: validatedFields.module,
             ownerId: req.user.id,
@@ -370,16 +366,10 @@ export async function listFiles(req, res, next) {
   try {
     const query = validateListQuery(req.query);
     const permissions = Array.isArray(req.user?.permissions) ? req.user.permissions : [];
-    const roles = Array.isArray(req.user?.roles) ? req.user.roles : [];
-    const isAdmin =
-      permissions.includes('file:admin') ||
-      permissions.includes('file:*') ||
-      permissions.includes('*') ||
-      roles.includes('file.admin') ||
-      roles.includes('system_admin');
+    const isAdmin = permissions.includes('file:admin') || permissions.includes('file:*') || permissions.includes('*');
 
     const crossService = Boolean(query.crossService) && isAdmin;
-    const callerTenantId = req.tenantId || req.user?.tenantId;
+    const callerTenantId = req.user?.tenantId;
 
     // Non-admin listing is always scoped to caller's tenant
     const result = await fileRepo.list({

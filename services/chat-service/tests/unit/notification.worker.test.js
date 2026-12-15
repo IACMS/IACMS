@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// Calls to notification-service carry the IACMS backend machine token (stubbed: no IAM in unit tests).
+vi.mock('../../../../shared/iam/index.js', async (orig) => ({ ...(await orig()), createServiceTokenSource: () => async () => 'svc-token' }));
 import * as worker from '../../src/workers/notification.worker.js';
 import * as presence from '../../src/websocket/presence.js';
 import * as pubsub from '../../src/websocket/pubsub.js';
@@ -89,6 +91,8 @@ describe('Notification Worker', () => {
     // Should fetch notification service for user2 (offline) and user3 (online but diff conv)
     expect(global.fetch).toHaveBeenCalledTimes(2);
     
+    expect(global.fetch.mock.calls[0][1].headers.Authorization).toBe('Bearer svc-token');
+    expect(global.fetch.mock.calls[0][1].headers).not.toHaveProperty('x-internal-service-token');
     const reqBody2 = JSON.parse(global.fetch.mock.calls[0][1].body);
     expect(reqBody2.recipientId).toBe('user2');
     

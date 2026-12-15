@@ -4,8 +4,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { errorHandler } from '../../../shared/middleware/errorHandler.js';
 import Logger from '../../../shared/common/logger.js';
-import { requireInternalRequest } from '../../../shared/middleware/requireInternalRequest.js';
-import { assertProductionSecrets } from '../../../shared/utils/validateProductionSecrets.js';
+import { iamServiceAuth } from '../../../shared/iam/service.js';
+import prisma from './config/database.js';
 
 // Route imports
 import conversationRoutes from './modules/conversations/conversation.routes.js';
@@ -49,15 +49,8 @@ app.get('/health/ready', (req, res) => {
   res.json({ status: 'ready' });
 });
 
-assertProductionSecrets([
-  { name: 'JWT_SECRET', value: process.env.JWT_SECRET },
-  { name: 'INTERNAL_SERVICE_TOKEN', value: process.env.INTERNAL_SERVICE_TOKEN },
-]);
-
-app.use(requireInternalRequest({
-  skipPaths: ['/health', '/health/live', '/health/ready'],
-  allowOAuthBearer: true,
-}));
+// Every request carries an IAM access token for the IACMS API; identity comes from the verified token only.
+app.use(iamServiceAuth({ prisma }));
 
 // ── Routes ──────────────────────────────────────────────────────────────
 app.use('/conversations', conversationRoutes);

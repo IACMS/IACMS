@@ -24,42 +24,25 @@ describe('Chat Service Middleware', () => {
     next = vi.fn();
   });
 
-  describe('actor.js - actorFromHeaders & attachActor', () => {
-    it('should throw ValidationError if identity headers are missing', () => {
-      req.headers = { 'x-tenant-id': 't1' }; // missing x-user-id
-      expect(() => actorFromHeaders(req)).toThrow('Missing identity headers (x-tenant-id or x-user-id)');
+  describe('actor.js - the verified caller only', () => {
+    it('ignores identity headers: without a verified caller there is no actor', () => {
+      req.headers = { 'x-tenant-id': 't1', 'x-user-id': 'u1' };
+      expect(() => actorFromHeaders(req)).toThrow('Authentication required');
     });
 
-    it('should extract tenantId, userId, and departmentId from headers', () => {
-      req.headers = {
-        'x-tenant-id': 't1',
-        'x-user-id': 'u1',
-        'x-department-id': 'd1',
-      };
-      const actor = actorFromHeaders(req);
-      expect(actor).toEqual({
-        tenantId: 't1',
-        userId: 'u1',
-        departmentId: 'd1',
-      });
+    it('takes tenantId, userId and departmentId from req.user', () => {
+      req.user = { id: 'u1', tenantId: 't1', departmentId: 'd1' };
+      expect(actorFromHeaders(req)).toEqual({ tenantId: 't1', userId: 'u1', departmentId: 'd1' });
     });
 
-    it('attachActor middleware should attach actor to req and call next', () => {
-      req.headers = {
-        'x-tenant-id': 't1',
-        'x-user-id': 'u1',
-      };
+    it('attachActor attaches the actor and calls next', () => {
+      req.user = { id: 'u1', tenantId: 't1' };
       attachActor(req, res, next);
-      expect(req.actor).toEqual({
-        tenantId: 't1',
-        userId: 'u1',
-        departmentId: null,
-      });
+      expect(req.actor).toEqual({ tenantId: 't1', userId: 'u1', departmentId: null });
       expect(next).toHaveBeenCalledWith();
     });
 
-    it('attachActor middleware should call next with error when invalid headers', () => {
-      req.headers = {};
+    it('attachActor passes an error on without a verified caller', () => {
       attachActor(req, res, next);
       expect(next).toHaveBeenCalledWith(expect.any(Error));
     });
@@ -67,10 +50,8 @@ describe('Chat Service Middleware', () => {
 
   describe('conversation.auth.js - requireParticipant', () => {
     beforeEach(() => {
-      req.headers = {
-        'x-tenant-id': 't1',
-        'x-user-id': 'u1',
-      };
+      req.user = { id: 'u1', tenantId: 't1' };
+      req.headers = { 'x-tenant-id': 't1', 'x-user-id': 'u1' };
       req.params = { id: 'conv-10' };
     });
 

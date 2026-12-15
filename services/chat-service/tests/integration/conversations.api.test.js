@@ -1,7 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import request from 'supertest';
 
 // Mock database
+// The caller's department comes from the IACMS directory; these tests script the directory table themselves.
+vi.mock('../../../../shared/iam/directory.js', () => ({ createDepartmentLookup: () => async () => null, attachDepartment: () => (_req, _res, next) => next() }));
+
 vi.mock('../../src/config/database.js', () => ({
   default: {
     chatConversation: {
@@ -75,19 +78,22 @@ vi.mock('../../src/websocket/pubsub.js', () => ({
 
 import app from '../../src/server.js';
 import prisma from '../../src/config/database.js';
+import { installTestIssuer } from '../../../../shared/tests/helpers/iamTestIssuer.js';
+
+const iamTest = await installTestIssuer();
+prisma.identityProjection ??= { findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn() };
 import * as conversationService from '../../src/modules/conversations/conversation.service.js';
 
 describe('Conversations API Integration (REST)', () => {
-  const INTERNAL_TOKEN = 'test-internal-token-for-unit-tests';
   const TENANT_ID = '00000000-0000-0000-0000-000000000001';
   const USER_ID = '00000000-0000-0000-0000-000000000002';
   const CONV_ID = 'conv-test-100';
 
-  const authHeaders = {
-    'x-internal-service-token': INTERNAL_TOKEN,
-    'x-tenant-id': TENANT_ID,
-    'x-user-id': USER_ID,
-  };
+  // A person of the agency, with an IAM access token (verified by chat-service itself).
+  const authHeaders = {};
+  beforeAll(async () => {
+    authHeaders.authorization = `Bearer ${await iamTest.sign({ sub: USER_ID, org_id: TENANT_ID })}`;
+  });
 
   beforeEach(() => {
     vi.resetAllMocks();
@@ -115,33 +121,22 @@ describe('Conversations API Integration (REST)', () => {
     });
   });
 
-  describe('Security & Gateway Header Gate', () => {
-    it('rejects requests without x-internal-service-token with 403 Forbidden', async () => {
-      const res = await request(app)
-        .get('/conversations')
-        .set('x-tenant-id', TENANT_ID)
-        .set('x-user-id', USER_ID);
+  describe('Security: IAM token required, identity headers never trusted', () => {
+    it('rejects requests without a token, even with identity headers', async () => {
+      const res = await request(app).get('/conversations').set('x-tenant-id', TENANT_ID).set('x-user-id', USER_ID).set('x-internal-service-token', 'anything');
+      expect(res.status).toBe(401);
+    });
 
+    it('rejects a token for another audience', async () => {
+      const token = await iamTest.sign({ sub: USER_ID, org_id: TENANT_ID }, { aud: 'https://other.example' });
+      const res = await request(app).get('/conversations').set('authorization', `Bearer ${token}`);
+      expect(res.status).toBe(401);
+    });
+
+    it('rejects a token without an agency', async () => {
+      const token = await iamTest.sign({ sub: USER_ID });
+      const res = await request(app).get('/conversations').set('authorization', `Bearer ${token}`);
       expect(res.status).toBe(403);
-      expect(res.body.error).toBeDefined();
-    });
-
-    it('rejects requests missing x-tenant-id with 400', async () => {
-      const res = await request(app)
-        .get('/conversations')
-        .set('x-internal-service-token', INTERNAL_TOKEN)
-        .set('x-user-id', USER_ID);
-
-      expect(res.status).toBe(400);
-    });
-
-    it('rejects requests missing x-user-id with 400', async () => {
-      const res = await request(app)
-        .get('/conversations')
-        .set('x-internal-service-token', INTERNAL_TOKEN)
-        .set('x-tenant-id', TENANT_ID);
-
-      expect(res.status).toBe(400);
     });
   });
 

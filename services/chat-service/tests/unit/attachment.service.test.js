@@ -1,58 +1,26 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import * as attachmentService from '../../src/modules/attachments/attachment.service.js';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const db = vi.hoisted(() => ({ file: { findFirst: vi.fn() } }));
+vi.mock('../../src/config/database.js', () => ({ default: db }));
+
+const attachmentService = await import('../../src/modules/attachments/attachment.service.js');
 
 describe('Attachment Service', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-  
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
+  beforeEach(() => vi.clearAllMocks());
 
-  it('verifyOwnership: should return true if file service responds with verified=true', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ verified: true })
-    });
-
-    const result = await attachmentService.verifyOwnership('file-123', 'user-456');
-    expect(result).toBe(true);
-    expect(global.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/internal/files/file-123/verify?userId=user-456'),
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          'Authorization': expect.stringContaining('Bearer ')
-        })
-      })
-    );
+  it('verifyOwnership: true only for an existing, not deleted file of the user', async () => {
+    db.file.findFirst.mockResolvedValue({ id: 'f1' });
+    expect(await attachmentService.verifyOwnership('f1', 'u1')).toBe(true);
+    expect(db.file.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'f1', ownerId: 'u1', deleted: false } }));
   });
 
-  it('verifyOwnership: should return false if file service returns 404', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 404
-    });
-
-    const result = await attachmentService.verifyOwnership('file-123', 'user-456');
-    expect(result).toBe(false);
+  it('verifyOwnership: false when the file is not the user\'s', async () => {
+    db.file.findFirst.mockResolvedValue(null);
+    expect(await attachmentService.verifyOwnership('f1', 'u2')).toBe(false);
   });
 
-  it('verifyOwnership: should return false if file service returns 403', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 403
-    });
-
-    const result = await attachmentService.verifyOwnership('file-123', 'user-456');
-    expect(result).toBe(false);
-  });
-
-  it('verifyOwnership: should return false if file service fails (fail closed)', async () => {
-    global.fetch = vi.fn().mockRejectedValue(new Error('Network error'));
-
-    const result = await attachmentService.verifyOwnership('file-123', 'user-456');
-    expect(result).toBe(false);
+  it('verifyOwnership: fails closed on database errors', async () => {
+    db.file.findFirst.mockRejectedValue(new Error('db down'));
+    expect(await attachmentService.verifyOwnership('f1', 'u1')).toBe(false);
   });
 });

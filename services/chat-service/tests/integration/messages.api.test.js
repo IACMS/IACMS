@@ -1,7 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import request from 'supertest';
 
 // Mock database
+// The caller's department comes from the IACMS directory; these tests script the directory table themselves.
+vi.mock('../../../../shared/iam/directory.js', () => ({ createDepartmentLookup: () => async () => null, attachDepartment: () => (_req, _res, next) => next() }));
+
 vi.mock('../../src/config/database.js', () => {
   const tx = {
     chatMessage: {
@@ -78,18 +81,20 @@ vi.mock('../../src/websocket/pubsub.js', () => ({
 
 import app from '../../src/server.js';
 import prisma from '../../src/config/database.js';
+import { installTestIssuer } from '../../../../shared/tests/helpers/iamTestIssuer.js';
+
+const iamTest = await installTestIssuer();
 
 describe('Messages API Integration (REST)', () => {
-  const INTERNAL_TOKEN = 'test-internal-token-for-unit-tests';
   const TENANT_ID = '00000000-0000-0000-0000-000000000001';
   const USER_ID = '00000000-0000-0000-0000-000000000002';
   const CONV_ID = 'conv-msg-test-200';
 
-  const authHeaders = {
-    'x-internal-service-token': INTERNAL_TOKEN,
-    'x-tenant-id': TENANT_ID,
-    'x-user-id': USER_ID,
-  };
+  // A person of the agency, with an IAM access token (verified by chat-service itself).
+  const authHeaders = {};
+  beforeAll(async () => {
+    authHeaders.authorization = `Bearer ${await iamTest.sign({ sub: USER_ID, org_id: TENANT_ID })}`;
+  });
 
   const participantMock = {
     id: 'part-msg-1',

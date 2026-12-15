@@ -13,7 +13,7 @@ import { createIamClient, syncCatalog } from '../../shared/iam/sdk.js';
 import { permissions, templates } from './catalog.js';
 
 const dryRun = process.argv.includes('--dry-run');
-const config = loadIamConfig(process.env, { requireClient: true });
+const config = loadIamConfig(process.env, { requireClient: true, requireApiId: true });
 const iam = createIamClient({ issuer: config.issuer, clientId: config.clientId, clientSecret: config.clientSecret, scopes: ['iam:catalog:write'] });
 
 try {
