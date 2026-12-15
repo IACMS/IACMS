@@ -6,7 +6,9 @@ _For IACMS developers. IACMS has no identity service of its own: it needs IAM v2
 
 In `iam-backend`, follow its README: Postgres, `.env`, `npm run db:setup`, `npm start` (port 3001). Create the first
 platform admin with `npm run bootstrap:admin` and open the set-password link it prints. Open the console
-(`iam-frontend`, http://localhost:5173 by default; run it on another port if the IACMS web client uses 5173).
+(`iam-frontend`). Both the IAM console and the IACMS web client default to Vite's port 5173: run the IAM console
+on 5175 (`npm run dev -- --port 5175`, then set `VITE_IAM_CONSOLE_URL=http://localhost:5175` for IACMS), or the
+IACMS web client on 5174.
 
 IAM settings for IACMS (IAM's `.env`):
 
@@ -24,7 +26,8 @@ Signed in to the IAM console as the operator's owner:
    - Subscription policy: `approval`.
    - Note its id (uuid).
 3. **Web client** (public, PKCE) for the IACMS web app:
-   - Redirect URI: `http://localhost:5174/auth/callback`. Post-logout URI: `http://localhost:5174/`.
+   - Redirect URI: `<IACMS web origin>/auth/callback`, e.g. `http://localhost:5173/auth/callback`. Post-logout URI:
+     `<IACMS web origin>/`.
    - Login policy: `member_select`. Grant types: `authorization_code`, `refresh_token`.
 4. **Backend machine client** (confidential, `client_credentials`):
    - IAM API scopes: `iam:catalog:write iam:authz:read iam:roles:write iam:directory:read iam:members:write`

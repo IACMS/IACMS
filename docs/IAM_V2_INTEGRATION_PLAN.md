@@ -124,13 +124,13 @@ progress, `[x]` done.
       files and docs.
 
 ### P6 Web client (Client-main)
-- [ ] OIDC only: discovery, `resource`, nonce, `organization` hint, ID token kept for logout, `end_session_endpoint`.
+- [x] OIDC only: discovery, `resource`, nonce, `organization` hint, ID token kept for logout, `end_session_endpoint`.
       Tokens in memory, with the refresh token in session storage. Refresh before expiry.
-- [ ] `/me` instead of `/session/status`. Remove the password, registration, tenant-code, forgot/reset/verify,
+- [x] `/me` instead of `/session/status`. Remove the password, registration, tenant-code, forgot/reset/verify,
       forced-change pages and the API-key page.
-- [ ] Staff and role screens rebuilt on the new gateway endpoints. Departments stay. The agency approval and
+- [x] Staff and role screens rebuilt on the new gateway endpoints. Departments stay. The agency approval and
       registration screens are removed (IAM console).
-- [ ] WebSocket token, files refresh path, developer docs.
+- [x] WebSocket token, files refresh path, developer docs.
 
 ### P7 End to end
 - [ ] IAM + IACMS + client locally: sign in, pick an agency, create a case, move it through a role-gated
@@ -158,3 +158,6 @@ progress, `[x]` done.
 - 2026-12-15: P5 done. iam-service, its CI workflow and the old shared auth modules are gone; compose (dev + prod overlay,
   IAM settings required in prod), Dockerfiles, CI env, root scripts (chat-service tests now in test:services),
   lockfile, env examples and README updated; obsolete auth docs removed. `npm run test:all` green.
+- 2026-12-15: P6 done (Client-main `905c1da`): IAM-only sign-in (memory tokens, refresh, nonce, end-session), `/me`,
+  staff and roles screens on the gateway's IAM-backed API, role keys in workflows, IAM-owned pages removed. Type check,
+  20+3 tests and the Vite build pass. P7 (live end-to-end run) is next.
