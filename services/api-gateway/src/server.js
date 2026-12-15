@@ -20,6 +20,9 @@ import { createRoutePermissionMiddleware } from './middleware/routePermissions.j
 import { closeRedisClient } from './config/redis.config.js';
 import webhookRoutes from './routes/webhook.routes.js';
 import { createMeRouter } from './routes/me.routes.js';
+import { createTenantsRouter, logoAssets } from './agency/tenants.routes.js';
+import { createPlatformRouter } from './agency/platform.routes.js';
+import { createAgencyStatusGuard } from './agency/agencyStatus.js';
 
 import { createGraphQLMiddleware } from './graphql/server.js';
 import { startOutboxPublisher, stopOutboxPublisher } from './workers/outboxPublisher.js';
@@ -134,8 +137,13 @@ async function startServer() {
     });
   });
 
-  // Every /api/v1 route: a valid IAM token, the caller's department, rate limit, then the route's permission.
-  app.use('/api/v1', iamAuth.authenticate(), withDepartment, apiRateLimiter, createRoutePermissionMiddleware());
+  // Agency logos are public branding (shown before sign-in).
+  app.use('/api/v1/tenants/assets', logoAssets());
+
+  // Every /api/v1 route: a valid IAM token, the agency not suspended in IACMS, the caller's department, rate limit,
+  // then the route's permission.
+  const agencyStatus = createAgencyStatusGuard();
+  app.use('/api/v1', iamAuth.authenticate(), agencyStatus, withDepartment, apiRateLimiter, createRoutePermissionMiddleware());
 
   app.use('/api/v1/me', createMeRouter({ issuer: iamConfig.issuer }));
 
@@ -166,7 +174,7 @@ async function startServer() {
     }
   }
 
-  app.get('/api/v1/platform/service-probes', async (req, res) => {
+  async function probeServices() {
     const definitions = [
       { key: 'iam', label: 'IAM (identity provider)', baseUrl: iamConfig.issuer },
       { key: 'case-engine', label: 'Case Engine service (Cases + Workflows + Referrals)', baseUrl: services.caseEngine },
@@ -176,14 +184,19 @@ async function startServer() {
       { key: 'file', label: 'File service', baseUrl: services.file },
       { key: 'chat', label: 'Chat service (Messaging + Rooms + WS)', baseUrl: services.chat },
     ];
-    const probes = await Promise.all(
-      definitions.map(async (d) => {
-        const r = await probeDownstreamHealth(d.baseUrl);
-        return { key: d.key, label: d.label, target: `${d.baseUrl.replace(/\/$/, '')}/health`, ok: r.ok, status: r.status, error: r.error };
-      }),
-    );
-    res.json({ at: new Date().toISOString(), gateway: { ok: true, service: 'api-gateway' }, probes });
+    return Promise.all(definitions.map(async (d) => {
+      const r = await probeDownstreamHealth(d.baseUrl);
+      return { key: d.key, label: d.label, target: `${d.baseUrl.replace(/\/$/, '')}/health`, ok: r.ok, status: r.status, error: r.error };
+    }));
+  }
+
+  app.get('/api/v1/platform/service-probes', async (req, res) => {
+    res.json({ at: new Date().toISOString(), gateway: { ok: true, service: 'api-gateway' }, probes: await probeServices() });
   });
+
+  // ── IACMS agency data (moved from the v1 identity service) ──────────────
+  app.use('/api/v1/tenants', createTenantsRouter());
+  app.use('/api/v1/platform', createPlatformRouter({ probeServices, onAgencyStatusChanged: (id) => agencyStatus.forget(id) }));
 
   // ── Service proxies ──────────────────────────────────────────────────────
   const proxies = [

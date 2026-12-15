@@ -90,7 +90,8 @@ progress, `[x]` done.
       partner mutations `inviteUser`, `updateUser` and `deactivateUser` are removed (people are managed in IAM).
 - [x] Rewrite the gateway tests (93 passing; `tests/iam-only.guard.test.js` keeps sessions, signing secrets, the
       internal token and identity headers out of the gateway).
-- [ ] **Agency data moves into IACMS.** `/api/v1/tenants/*` (agency record, branding, logo, config, departments)
+- [x] **Agency data moves into IACMS** (`src/agency/`: `/tenants` incl. the department endpoints the web client
+      already called but which never existed, `/platform`, public logos, an `AGENCY_SUSPENDED` guard). `/api/v1/tenants/*` (agency record, branding, logo, config, departments)
       and the IACMS parts of `/api/v1/platform/*` (agency list, status, stats, quota, settings, feature flags,
       announcements) were served by iam-service. They become gateway routes on IACMS tables (`tenants`,
       `departments`, …). Agency approval and agency/user registration are not ported: IAM does them.
@@ -140,3 +141,6 @@ progress, `[x]` done.
 - 2026-12-15: P2a done (gateway auth chain on `shared/iam`, `/me`, GraphQL on machine tokens; sessions, local RBAC,
   API keys, user provisioning, identity consumer and every iam-service proxy removed). Found: agency data
   (`/tenants`, `/platform`) is still served by iam-service — new P2 item. Catalogue gains `webhooks:read|manage`.
+- 2026-12-15: P2b done: agency module in the gateway (agency record, branding, logo, departments, platform settings,
+  flags, announcements, tickets, quotas, dashboard and stats from IACMS data). Suspending an agency is now an IACMS-only
+  switch; accounts are IAM's. 107 gateway tests.

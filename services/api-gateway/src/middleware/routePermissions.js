@@ -27,9 +27,6 @@ export const ROUTE_PERMISSIONS = {
   'GET:/platform/tenants/:tenantId/quota': 'platform:manage_tenants',
   'PATCH:/platform/tenants/:tenantId/quota': 'platform:manage_tenants',
   
-  'GET:/platform/agencies/pending': 'platform:manage_tenants',
-  'POST:/platform/agencies/:id/approve': 'platform:manage_tenants',
-  'POST:/platform/agencies/:id/decline': 'platform:manage_tenants',
 
 
   // Cases
@@ -110,9 +107,7 @@ export const ROUTE_PERMISSIONS = {
   'GET:/audit/:id': 'audit:read',
 
   // Tenants — register orgs is platform-admin only (`platform:manage_tenants`)
-  'POST:/tenants/register': 'platform:manage_tenants',
   'GET:/tenants': 'tenants:read',
-  'PUT:/tenants/:id': 'tenants:update',
   'PATCH:/tenants/:id/config': 'tenants:update',
   'POST:/tenants/:id/logo': 'tenants:update',
 
