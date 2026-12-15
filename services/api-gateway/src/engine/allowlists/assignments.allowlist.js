@@ -9,7 +9,7 @@ export default {
   },
   relations: {
     case: { prismaRelation: 'case', selectableFields: ['caseNumber', 'title'] },
-    assignee: { prismaRelation: 'assignee', selectableFields: ['firstName', 'lastName', 'email'] },
-    assigner: { prismaRelation: 'assigner', selectableFields: ['firstName', 'lastName'] },
+    assignee: { person: 'assignedTo', selectableFields: ['firstName', 'lastName', 'email'] },
+    assigner: { person: 'assignedBy', selectableFields: ['firstName', 'lastName'] },
   },
 };

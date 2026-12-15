@@ -183,7 +183,7 @@ export async function getCases(req, res, next) {
 
     const cases = await prisma.case.findMany({
       where,
-      include: { assignee: true, creator: true, currentStep: true },
+      include: {   currentStep: true },
       orderBy: { createdAt: 'desc' },
       take,
       skip,
@@ -220,8 +220,6 @@ export async function getCase(req, res, next) {
       caseId: req.params.id,
       include: {
         tenant: true,
-        assignee: true,
-        creator: true,
         attachments: {
           where: { deletedAt: null },
           orderBy: { uploadedAt: 'desc' },
@@ -294,7 +292,7 @@ export async function createCase(req, res, next) {
           data: data ?? undefined,
           createdBy: actorId,
         },
-        include: { currentStep: true, workflow: true, creator: true },
+        include: { currentStep: true, workflow: true },
       });
 
       await tx.caseHistory.create({
@@ -613,7 +611,6 @@ export async function getCaseHistory(req, res, next) {
       where: { caseId, tenantId },
       include: {
         transition: true,
-        actor: true,
       },
       orderBy: { transitionedAt: 'desc' },
     });
@@ -675,7 +672,7 @@ export async function getCaseState(req, res, next) {
 
     const historyRaw = await prisma.caseHistory.findMany({
       where: { caseId, tenantId },
-      include: { transition: true, actor: true },
+      include: { transition: true },
       orderBy: { transitionedAt: 'desc' },
     });
     const history = await enrichHistoryWithSteps(historyRaw);

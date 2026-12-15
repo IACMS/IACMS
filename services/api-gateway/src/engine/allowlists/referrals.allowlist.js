@@ -11,6 +11,6 @@ export default {
     case: { prismaRelation: 'case', selectableFields: ['caseNumber', 'title', 'status'], softDelete: true },
     fromTenant: { prismaRelation: 'fromTenant', selectableFields: ['name', 'code'] },
     toTenant: { prismaRelation: 'toTenant', selectableFields: ['name', 'code'] },
-    referrer: { prismaRelation: 'referrer', selectableFields: ['firstName', 'lastName'] },
+    referrer: { person: 'referredBy', selectableFields: ['firstName', 'lastName'] },
   },
 };

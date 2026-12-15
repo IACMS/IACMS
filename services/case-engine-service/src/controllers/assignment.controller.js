@@ -26,8 +26,6 @@ export async function getAssignments(req, res, next) {
       },
       include: {
         case: true,
-        assignee: true,
-        assigner: true,
       },
     });
     res.json({ assignments });
@@ -72,7 +70,6 @@ export async function assignCase(req, res, next) {
       },
       include: {
         case: true,
-        assignee: true,
       },
     });
 

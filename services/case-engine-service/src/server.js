@@ -10,6 +10,7 @@ import referralRoutes from './routes/referral.routes.js';
 import Logger from '../../../shared/common/logger.js';
 import { setupSwagger } from '../../../shared/swagger.js';
 import { iamServiceAuth } from '../../../shared/iam/service.js';
+import { peopleInResponses } from '../../../shared/iam/people.js';
 import prisma from './config/database.js';
 
 dotenv.config();
@@ -30,6 +31,8 @@ app.get('/health', (req, res) => {
 // Every request carries an IAM access token for the IACMS API (people via the gateway, IACMS services with the
 // backend machine client's token). Identity headers are written from the verified token only.
 app.use(iamServiceAuth({ prisma }));
+// People (assignee, creator, actor, …) come from the IACMS directory, filled into every JSON response.
+app.use(peopleInResponses(prisma));
 
 app.use('/cases', caseRoutes);
 app.use('/assignments', assignmentRoutes);

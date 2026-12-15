@@ -19,14 +19,6 @@ export async function getAttachments(req, res, next) {
         deletedAt: null,
       },
       include: {
-        uploader: {
-          select: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-          },
-        },
       },
       orderBy: { uploadedAt: 'desc' },
     });
@@ -101,7 +93,6 @@ export async function uploadAttachment(req, res, next) {
         workflowStepId: workflowStepId ?? undefined,
       },
       include: {
-        uploader: true,
       },
     });
     res.status(201).json({ attachment });

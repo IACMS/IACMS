@@ -9,6 +9,9 @@ export function buildPrismaQuery(query, tenantId) {
   // 1. Validate and separate top-level fields vs relation fields
   const topFields = [];
   const includes = {};
+  // Person relations (assignee, creator, …): IAM owns people; the record holds the subject id and the names come
+  // from the IACMS directory after the query (see fillPeople in graphql/resolvers/queryHelper.js).
+  const people = {};
 
   for (const field of select) {
     const parts = field.split('.');
@@ -19,6 +22,13 @@ export function buildPrismaQuery(query, tenantId) {
         throw new InvalidQueryError(`Field "${field}" is not queryable on entity "${entity}"`);
       }
       topFields.push(field);
+    } else if (parts.length === 2 && allowlist.relations?.[parts[0]]?.person) {
+      const relDef = allowlist.relations[parts[0]];
+      if (!relDef.selectableFields?.includes(parts[1])) {
+        throw new InvalidQueryError(`Field "${parts[1]}" is not queryable on relation path "${parts[0]}"`);
+      }
+      people[parts[0]] ??= { idField: relDef.person, fields: [] };
+      people[parts[0]].fields.push(parts[1]);
     } else {
       let currentAllowlist = allowlist;
       let currentIncludesObj = includes;
@@ -26,7 +36,7 @@ export function buildPrismaQuery(query, tenantId) {
       for (let i = 0; i < parts.length - 1; i++) {
         const relation = parts[i];
         const relDef = currentAllowlist.relations?.[relation];
-        if (!relDef) throw new InvalidQueryError(`Relation "${relation}" is not available`);
+        if (!relDef || relDef.person) throw new InvalidQueryError(`Relation "${relation}" is not available`);
 
         const prismaRel = relDef.prismaRelation || relation;
         if (!currentIncludesObj[prismaRel]) {
@@ -50,6 +60,7 @@ export function buildPrismaQuery(query, tenantId) {
   // 2. Build Prisma select object
   const prismaSelect = {};
   for (const f of topFields) prismaSelect[f] = true;
+  for (const { idField } of Object.values(people)) prismaSelect[idField] = true;
   // Always include id for consistency
   prismaSelect.id = true;
 
@@ -91,6 +102,8 @@ export function buildPrismaQuery(query, tenantId) {
       skip,
     },
     countArgs: { where },
+    people,
+    selectedTopFields: topFields,
   };
 }
 

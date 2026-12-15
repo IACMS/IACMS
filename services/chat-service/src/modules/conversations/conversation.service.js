@@ -143,16 +143,7 @@ export async function listUserConversations({ tenantId, userId, limit, cursor })
               userId: true,
               role: true,
               lastReadMessageId: true,
-              lastReadAt: true,
-              user: {
-                select: {
-                  id: true,
-                  firstName: true,
-                  lastName: true,
-                  email: true,
-                  username: true
-                }
-              }
+              lastReadAt: true
             }
           }
         }
@@ -206,15 +197,7 @@ export async function findOrCreateDirectConversation({ tenantId, user1Id, user2I
           userId: true,
           role: true,
           lastReadMessageId: true,
-          lastReadAt: true,
-          user: {
-            select: {
-              firstName: true,
-              lastName: true,
-              email: true,
-              username: true
-            }
-          }
+          lastReadAt: true
         }
       }
     }
@@ -243,15 +226,7 @@ export async function findOrCreateDirectConversation({ tenantId, user1Id, user2I
           userId: true,
           role: true,
           lastReadMessageId: true,
-          lastReadAt: true,
-          user: {
-            select: {
-              firstName: true,
-              lastName: true,
-              email: true,
-              username: true
-            }
-          }
+          lastReadAt: true
         }
       }
     }
@@ -277,15 +252,6 @@ export async function createGroupConversation({ tenantId, createdBy, title, desc
       participants: {
         where: { leftAt: null },
         include: {
-          user: {
-            select: {
-              id: true,
-              firstName: true,
-              lastName: true,
-              email: true,
-              username: true
-            }
-          }
         }
       }
     }
@@ -299,15 +265,6 @@ export async function getConversationDetails(conversationId) {
       participants: {
         where: { leftAt: null },
         include: {
-          user: {
-            select: {
-              id: true,
-              firstName: true,
-              lastName: true,
-              email: true,
-              username: true
-            }
-          }
         }
       }
     }
@@ -385,7 +342,6 @@ export async function pinMessage({ conversationId, messageId }) {
   const message = await prisma.chatMessage.findUnique({
     where: { id: messageId },
     include: {
-      sender: { select: { id: true, firstName: true, lastName: true, email: true } },
       attachments: true
     }
   });
@@ -409,7 +365,6 @@ export async function getPinnedMessage({ conversationId }) {
   const message = await prisma.chatMessage.findUnique({
     where: { id: messageId },
     include: {
-      sender: { select: { id: true, firstName: true, lastName: true, email: true } },
       attachments: true
     }
   });
@@ -465,15 +420,6 @@ export async function getCaseConversation({ tenantId, userId, caseId }) {
       participants: {
         where: { leftAt: null },
         include: {
-          user: {
-            select: {
-              id: true,
-              firstName: true,
-              lastName: true,
-              email: true,
-              username: true
-            }
-          }
         }
       }
     }
@@ -714,15 +660,6 @@ export async function getReferralConversation({ tenantId, userId, referralId }) 
       participants: {
         where: { leftAt: null },
         include: {
-          user: {
-            select: {
-              id: true,
-              firstName: true,
-              lastName: true,
-              email: true,
-              username: true
-            }
-          }
         }
       }
     }

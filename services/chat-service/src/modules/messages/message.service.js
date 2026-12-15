@@ -1,4 +1,5 @@
 import prisma from '../../config/database.js';
+import { attachPeople } from '../../../../../shared/iam/people.js';
 import { ForbiddenError, NotFoundError, ValidationError } from '../../../../../shared/common/errors.js';
 import * as attachmentService from '../attachments/attachment.service.js';
 
@@ -32,14 +33,12 @@ export async function sendMessage({ conversationId, tenantId, senderId, clientMe
     },
     include: {
       attachments: true,
-      sender: { select: { id: true, firstName: true, lastName: true, username: true } },
       replyTo: {
         select: {
           id: true,
           content: true,
           messageType: true,
           senderId: true,
-          sender: { select: { id: true, firstName: true, lastName: true } },
         },
       },
     },
@@ -84,14 +83,12 @@ export async function sendMessage({ conversationId, tenantId, senderId, clientMe
       },
       include: {
         attachments: true,
-        sender: { select: { id: true, firstName: true, lastName: true, username: true } },
         replyTo: {
           select: {
             id: true,
             content: true,
             messageType: true,
             senderId: true,
-            sender: { select: { id: true, firstName: true, lastName: true } },
           },
         },
       },
@@ -105,6 +102,8 @@ export async function sendMessage({ conversationId, tenantId, senderId, clientMe
         lastMessageAt: message.createdAt,
       },
     });
+
+    await attachPeople(tx, message); // sender name from the IACMS directory
 
     // 3. Fetch active participant user IDs for real-time fanout and notification delivery
     const participants = await tx.chatParticipant.findMany({
@@ -167,7 +166,6 @@ export async function listMessages({ conversationId, limit, cursor }) {
     take: limit,
     orderBy: { createdAt: 'desc' },
     include: {
-      sender: { select: { id: true, firstName: true, lastName: true, username: true } },
       attachments: true,
       reactions: {
         select: { emoji: true, userId: true },
@@ -178,7 +176,6 @@ export async function listMessages({ conversationId, limit, cursor }) {
           content: true,
           messageType: true,
           senderId: true,
-          sender: { select: { id: true, firstName: true, lastName: true } },
         },
       },
     },
@@ -221,7 +218,6 @@ export async function editMessage({ messageId, conversationId, senderId, newCont
         editedAt: new Date(),
       },
       include: {
-        sender: { select: { id: true, firstName: true, lastName: true, username: true } },
         attachments: true,
       },
     });

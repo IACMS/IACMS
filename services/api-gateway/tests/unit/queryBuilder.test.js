@@ -28,9 +28,10 @@ describe('queryBuilder', () => {
     // Select objects
     expect(result.args.select).toHaveProperty('id', true);
     expect(result.args.select).toHaveProperty('status', true);
-    expect(result.args.select).toHaveProperty('assignee');
-    expect(result.args.select.assignee).toHaveProperty('select');
-    expect(result.args.select.assignee.select).toHaveProperty('firstName', true);
+    // assignee is a person (IAM subject): the id is selected, names come from the directory afterwards
+    expect(result.args.select).toHaveProperty('assignedTo', true);
+    expect(result.args.select).not.toHaveProperty('assignee');
+    expect(result.people).toEqual({ assignee: { idField: 'assignedTo', fields: ['firstName'] } });
   });
 
   it('should throw InvalidQueryError for non-allowlisted top field', () => {

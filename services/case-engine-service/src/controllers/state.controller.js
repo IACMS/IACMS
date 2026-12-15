@@ -1,4 +1,5 @@
 import prisma from '../config/database.js';
+import { attachPeople } from '../../../../shared/iam/people.js';
 import { NotFoundError, ValidationError } from '../../../../shared/common/errors.js';
 import { readableCaseConditions } from '../utils/tenant-scope.js';
 import { fetchWorkflowFull } from '../services/workflow.client.js';
@@ -163,10 +164,11 @@ export async function getCaseState(req, res, next) {
     const hl = req.query.historyLimit ? parseInt(req.query.historyLimit, 10) : 50;
     const historyRows = await prisma.caseHistory.findMany({
       where: { caseId: caseRow.id },
-      include: { transition: true, actor: true },
+      include: { transition: true },
       orderBy: { transitionedAt: 'desc' },
       take: Math.min(hl, 100),
     });
+    await attachPeople(prisma, historyRows); // actor names from the IACMS directory
 
     const historyOldestFirst = [...historyRows].reverse();
     const workflowGuide = buildWorkflowGuideFromFull(full, caseRow.currentStepId, historyOldestFirst);

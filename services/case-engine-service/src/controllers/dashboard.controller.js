@@ -1,4 +1,5 @@
 import prisma from '../config/database.js';
+import { attachPeople } from '../../../../shared/iam/people.js';
 import { ValidationError } from '../../../../shared/common/errors.js';
 import { userHasTenantWideCaseAccess } from '../security/caseAccessPolicy.js';
 import {
@@ -128,7 +129,6 @@ export async function getDashboardTasks(req, res, next) {
       where: caseScopeWhere(tenantId, userId, isAdmin),
       include: {
         currentStep: { select: { id: true, name: true, key: true, requiresAttachment: true } },
-        assignee: { select: { id: true, firstName: true, lastName: true } },
       },
       orderBy: { updatedAt: 'desc' },
       take: 40,
@@ -286,7 +286,6 @@ export async function getDashboardReports(req, res, next) {
         take: 30,
         include: {
           transition: { select: { name: true } },
-          actor: { select: { firstName: true, lastName: true, email: true } },
           case: { select: { caseNumber: true, title: true } },
         },
       }),
@@ -339,6 +338,7 @@ export async function getDashboardReports(req, res, next) {
     }
 
     const last30 = new Date(Date.now() - 30 * 86400_000);
+    await attachPeople(prisma, recentHistory); // actor names from the IACMS directory
     const transitionsLast30 = recentHistory.filter(
       (h) => h.transitionedAt && new Date(h.transitionedAt) >= last30,
     ).length;

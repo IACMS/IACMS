@@ -16,7 +16,7 @@ export default {
     caseNumber:     { operators: ['eq', 'contains'] },
   },
   relations: {
-    assignee:              { prismaRelation: 'assignee',              selectableFields: ['firstName', 'lastName', 'email'] },
+    assignee:              { person: 'assignedTo',              selectableFields: ['firstName', 'lastName', 'email'] },
     currentStep:           { 
       prismaRelation: 'currentStep', 
       selectableFields: ['name', 'key', 'isFinal', 'isInitial', 'position'],
@@ -33,7 +33,7 @@ export default {
     },
     originatingDepartment: { prismaRelation: 'originatingDepartment', selectableFields: ['name', 'code'] },
     currentDepartment:     { prismaRelation: 'currentDepartment',     selectableFields: ['name', 'code'] },
-    creator:               { prismaRelation: 'creator',               selectableFields: ['firstName', 'lastName'] },
+    creator:               { person: 'createdBy',               selectableFields: ['firstName', 'lastName'] },
   },
   // Max 3 relation depth
   maxRelationDepth: 3,

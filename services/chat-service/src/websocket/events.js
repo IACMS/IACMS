@@ -1,4 +1,6 @@
 import { publish } from '../websocket/pubsub.js';
+import { attachPeople } from '../../../../shared/iam/people.js';
+import prisma from '../config/database.js';
 
 /**
  * Emit a real-time event to all WebSocket clients subscribed to a conversation.
@@ -8,6 +10,7 @@ import { publish } from '../websocket/pubsub.js';
  */
 
 export async function emitMessageCreated(message) {
+  await attachPeople(prisma, message); // sender (and replyTo.sender) from the IACMS directory
   await publish({
     type: 'MESSAGE_CREATED',
     conversationId: message.conversationId,

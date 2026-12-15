@@ -169,9 +169,6 @@ export async function getReferrals(req, res, next) {
         case: true,
         fromTenant: true,
         toTenant: true,
-        referrer: true,
-        accepter: true,
-        rejecter: true,
       },
       orderBy: { referredAt: 'desc' },
     });
@@ -190,9 +187,6 @@ export async function getReferral(req, res, next) {
         case: true,
         fromTenant: true,
         toTenant: true,
-        referrer: true,
-        accepter: true,
-        rejecter: true,
       },
     });
     if (!referral) throw new NotFoundError('Referral');
@@ -311,7 +305,7 @@ export async function createReferral(req, res, next) {
 
     const referral = await prisma.caseReferral.findUnique({
       where: { id: out.id },
-      include: { case: true, fromTenant: true, toTenant: true, referrer: true },
+      include: { case: true, fromTenant: true, toTenant: true },
     });
     res.status(201).json({ referral });
   } catch (error) {
@@ -424,7 +418,7 @@ export async function acceptReferral(req, res, next) {
 
     const referral = await prisma.caseReferral.findUnique({
       where: { id: updated.id },
-      include: { case: true, accepter: true },
+      include: { case: true },
     });
     res.json({ referral });
   } catch (error) {
@@ -539,7 +533,7 @@ export async function assignReferral(req, res, next) {
 
     const referral = await prisma.caseReferral.findUnique({
       where: { id: updated.id },
-      include: { case: true, fromTenant: true, toTenant: true, accepter: true },
+      include: { case: true, fromTenant: true, toTenant: true },
     });
     res.json({ referral });
   } catch (error) {
@@ -597,7 +591,7 @@ export async function rejectReferral(req, res, next) {
 
     const referral = await prisma.caseReferral.findUnique({
       where: { id: updated.id },
-      include: { case: true, rejecter: true },
+      include: { case: true },
     });
     res.json({ referral });
   } catch (error) {

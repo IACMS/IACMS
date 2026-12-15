@@ -114,7 +114,6 @@ model Department {
   updatedAt   DateTime @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  users  User[]
   casesOriginating Case[] @relation("CaseOriginatingDepartment")
   casesCurrent     Case[] @relation("CaseCurrentDepartment")
   referralsFrom    CaseReferral[] @relation("ReferralFromDepartment")
@@ -141,10 +140,7 @@ model Tenant {
   updatedAt            DateTime @updatedAt @map("updated_at")
 
   // Relations
-  registeredBy     User?            @relation("TenantRegistrar", fields: [registeredByUserId], references: [id], onDelete: SetNull)
-  users            User[]
   departments      Department[]
-  roles            Role[]
   workflows        Workflow[]
   cases            Case[]           @relation("CaseTenant")
   casesOriginated  Case[]           @relation("CaseOriginatingTenant")
@@ -157,74 +153,13 @@ model Tenant {
   webhooks         Webhook[]
   integrations     Integration[]
   caseSequences    CaseSequence[]
-  apiKeys          ApiKey[]
   chatConversations ChatConversation[]
-  oauthClients     OAuthClient[]
-  oauthProviders   OAuthProvider[]
   files            File[]             @relation("TenantFiles")
   chunkUploads     ChunkUpload[]      @relation("TenantChunkUploads")
 
   @@index([code])
   @@index([isActive])
   @@map("tenants")
-}
-
-model User {
-  id                       String    @id @default(uuid()) @db.Uuid
-  tenantId                 String    @map("tenant_id") @db.Uuid
-  departmentId             String?   @map("department_id") @db.Uuid
-  email                    String
-  username                 String
-  passwordHash             String    @map("password_hash")
-  firstName                String    @map("first_name")
-  lastName                 String    @map("last_name")
-  phone                    String?
-  nationalId               String?   @map("national_id")
-  isActive                 Boolean   @default(true) @map("is_active")
-  isEmailVerified          Boolean   @default(false) @map("is_email_verified")
-  mustChangePassword       Boolean   @default(false) @map("must_change_password")
-  resetPasswordToken       String?   @map("reset_password_token")
-  resetPasswordExpires     DateTime? @map("reset_password_expires")
-  emailVerificationToken   String?   @map("email_verification_token")
-  emailVerificationExpires DateTime? @map("email_verification_expires")
-  lastLogin                DateTime? @map("last_login")
-  createdAt                DateTime  @default(now()) @map("created_at")
-  updatedAt                DateTime  @updatedAt @map("updated_at")
-
-  tenant                Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  department            Department?      @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  casesCreated          Case[]           @relation("CaseCreator")
-  casesAssigned         Case[]           @relation("CaseAssignee")
-  assignmentsAssignedTo Assignment[]     @relation("AssignmentAssignedTo")
-  assignmentsAssignedBy Assignment[]     @relation("AssignmentAssignedBy")
-  caseHistoryAsActor    CaseHistory[]
-  referralsMade         CaseReferral[]   @relation("ReferralMadeBy")
-  referralsAccepted     CaseReferral[]   @relation("ReferralAcceptedBy")
-  referralsRejected     CaseReferral[]   @relation("ReferralRejectedBy")
-  attachments           CaseAttachment[]
-  auditLogs             AuditLog[]
-  workflowsCreated      Workflow[]
-  webhooksCreated       Webhook[]
-  integrationsCreated   Integration[]
-  tenantsRegistered     Tenant[]         @relation("TenantRegistrar")
-  apiKeysCreated        ApiKey[]         @relation("ApiKeyCreator")
-  apiKeysRevoked        ApiKey[]         @relation("ApiKeyRevoker")
-  chatParticipants      ChatParticipant[] @relation("ChatParticipantUser")
-  chatMessagesSender    ChatMessage[]     @relation("ChatMessageSender")
-  oauthConsents         OAuthConsent[]
-  federatedIdentities   FederatedIdentity[]
-  userApplicationRoles  UserApplicationRole[]
-  appRolesAssigned      UserApplicationRole[] @relation("AppRoleAssigner")
-
-  @@unique([tenantId, email])
-  @@unique([tenantId, username])
-  @@index([tenantId])
-  @@index([tenantId, departmentId])
-  @@index([email])
-  @@index([username])
-  @@index([resetPasswordToken])
-  @@index([emailVerificationToken])
-  @@map("users")
 }
 
 /// Local, non-credential identity read model owned by IACMS. IAM's immutable
@@ -247,75 +182,8 @@ model IdentityProjection {
   @@id([subjectId, tenantId])
   @@index([tenantId, isActive])
   @@index([departmentId])
+  @@index([subjectId])
   @@map("identity_projection")
-}
-
-model Role {
-  id           String   @id @default(uuid()) @db.Uuid
-  tenantId     String?  @map("tenant_id") @db.Uuid
-  name         String
-  description  String?  @db.Text
-  isSystemRole Boolean  @default(false) @map("is_system_role")
-  isActive     Boolean  @default(true) @map("is_active")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
-
-  tenant          Tenant?               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  rolePermissions RolePermission[]
-  userRoles       UserRole[]
-  userApplicationRoles UserApplicationRole[]
-
-  @@unique([tenantId, name])
-  @@index([tenantId])
-  @@index([name])
-  @@map("roles")
-}
-
-model Permission {
-  id          String   @id @default(uuid()) @db.Uuid
-  resource    String
-  action      String
-  description String?  @db.Text
-  createdAt   DateTime @default(now()) @map("created_at")
-
-  rolePermissions RolePermission[]
-
-  @@unique([resource, action])
-  @@index([resource])
-  @@map("permissions")
-}
-
-model RolePermission {
-  id           String   @id @default(uuid()) @db.Uuid
-  roleId       String   @map("role_id") @db.Uuid
-  permissionId String   @map("permission_id") @db.Uuid
-  createdAt    DateTime @default(now()) @map("created_at")
-
-  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
-
-  @@unique([roleId, permissionId])
-  @@index([roleId])
-  @@index([permissionId])
-  @@map("role_permissions")
-}
-
-model UserRole {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  roleId     String    @map("role_id") @db.Uuid
-  assignedBy String?   @map("assigned_by") @db.Uuid
-  assignedAt DateTime  @default(now()) @map("assigned_at")
-  expiresAt  DateTime? @map("expires_at")
-
-  // User IDs are stable IAM subjects. IACMS owns these project role grants,
-  // so they intentionally have no foreign key to IAM's User table.
-  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, roleId])
-  @@index([userId])
-  @@index([roleId])
-  @@map("user_roles")
 }
 
 model Workflow {
@@ -331,14 +199,13 @@ model Workflow {
   publishedAt DateTime?      @map("published_at")
   isActive    Boolean        @default(true) @map("is_active")
   isDefault   Boolean        @default(false) @map("is_default")
-  createdBy   String?        @map("created_by") @db.Uuid
+  createdBy   String?        @map("created_by")
   createdAt   DateTime       @default(now()) @map("created_at")
   updatedAt   DateTime       @updatedAt @map("updated_at")
 
   // Relations
   tenant      Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   department  Department?          @relation(fields: [departmentId], references: [id], onDelete: SetNull)
-  creator     User?                @relation(fields: [createdBy], references: [id])
   cases       Case[]
   steps       WorkflowStep[]
   transitions WorkflowTransition[]
@@ -421,7 +288,7 @@ model Case {
   status              CaseStatus   @default(open)
   data                Json?
   assignedTo          String?   @map("assigned_to") @db.Uuid
-  createdBy           String    @map("created_by") @db.Uuid
+  createdBy           String    @map("created_by")
   metadata            Json?
   dueDate             DateTime? @map("due_date")
   resolvedAt          DateTime? @map("resolved_at")
@@ -436,8 +303,6 @@ model Case {
   currentDepartment     Department?  @relation("CaseCurrentDepartment", fields: [currentDepartmentId], references: [id])
   workflow          Workflow         @relation(fields: [workflowId], references: [id])
   currentStep       WorkflowStep?    @relation("CaseCurrentWorkflowStep", fields: [currentStepId], references: [id])
-  assignee          User?            @relation("CaseAssignee", fields: [assignedTo], references: [id])
-  creator           User             @relation("CaseCreator", fields: [createdBy], references: [id])
   history           CaseHistory[]
   assignments       Assignment[]
   referrals         CaseReferral[]
@@ -467,13 +332,12 @@ model CaseHistory {
   transitionId   String?  @map("transition_id") @db.Uuid
   fromStepId     String?  @map("from_step_id") @db.Uuid
   toStepId       String   @map("to_step_id") @db.Uuid
-  actorId        String   @map("actor_id") @db.Uuid
+  actorId        String   @map("actor_id")
   comment        String?  @db.Text
   transitionedAt DateTime @default(now()) @map("transitioned_at")
 
   case       Case                @relation(fields: [caseId], references: [id], onDelete: Cascade)
   transition WorkflowTransition? @relation(fields: [transitionId], references: [id])
-  actor      User                @relation(fields: [actorId], references: [id])
 
   @@index([caseId, transitionedAt])
   @@map("case_history")
@@ -495,7 +359,7 @@ model Assignment {
   id             String    @id @default(uuid()) @db.Uuid
   caseId         String    @map("case_id") @db.Uuid
   assignedTo     String    @map("assigned_to") @db.Uuid
-  assignedBy     String    @map("assigned_by") @db.Uuid
+  assignedBy     String    @map("assigned_by")
   assignmentType String    @default("manual") @map("assignment_type")
   notes          String?   @db.Text
   assignedAt     DateTime  @default(now()) @map("assigned_at")
@@ -503,8 +367,6 @@ model Assignment {
   isActive       Boolean   @default(true) @map("is_active")
 
   case     Case @relation(fields: [caseId], references: [id], onDelete: Cascade)
-  assignee User @relation("AssignmentAssignedTo", fields: [assignedTo], references: [id])
-  assigner User @relation("AssignmentAssignedBy", fields: [assignedBy], references: [id])
 
   @@index([caseId])
   @@index([assignedTo])
@@ -523,9 +385,9 @@ model CaseReferral {
   referralReason String?   @map("referral_reason") @db.Text
   notes          String?   @db.Text
   status         ReferralStatus @default(pending)
-  referredBy     String    @map("referred_by") @db.Uuid
-  acceptedBy     String?   @map("accepted_by") @db.Uuid
-  rejectedBy     String?   @map("rejected_by") @db.Uuid
+  referredBy     String    @map("referred_by")
+  acceptedBy     String?   @map("accepted_by")
+  rejectedBy     String?   @map("rejected_by")
   referredAt     DateTime  @default(now()) @map("referred_at")
   acceptedAt     DateTime? @map("accepted_at")
   rejectedAt     DateTime? @map("rejected_at")
@@ -537,9 +399,6 @@ model CaseReferral {
   toTenant   Tenant @relation("ReferralTo", fields: [toTenantId], references: [id])
   fromDepartment Department? @relation("ReferralFromDepartment", fields: [fromDepartmentId], references: [id])
   toDepartment   Department? @relation("ReferralToDepartment", fields: [toDepartmentId], references: [id])
-  referrer   User   @relation("ReferralMadeBy", fields: [referredBy], references: [id])
-  accepter   User?  @relation("ReferralAcceptedBy", fields: [acceptedBy], references: [id])
-  rejecter   User?  @relation("ReferralRejectedBy", fields: [rejectedBy], references: [id])
 
   @@index([caseId])
   @@index([fromTenantId])
@@ -563,7 +422,7 @@ model CaseAttachment {
   fileSize         Int       @map("file_size")
   filePath         String    @map("file_path") @db.Text
   description      String?   @db.Text
-  uploadedBy       String    @map("uploaded_by") @db.Uuid
+  uploadedBy       String    @map("uploaded_by")
   uploadedAt       DateTime  @default(now()) @map("uploaded_at")
   deletedAt        DateTime? @map("deleted_at")
   workflowStepId   String?   @map("workflow_step_id") @db.Uuid
@@ -574,7 +433,6 @@ model CaseAttachment {
   case         Case          @relation(fields: [caseId], references: [id], onDelete: Cascade)
   workflowStep WorkflowStep? @relation("WorkflowStepAttachments", fields: [workflowStepId], references: [id], onDelete: SetNull)
   tenant   Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  uploader User   @relation(fields: [uploadedBy], references: [id])
   file     File?  @relation("CaseAttachmentFile", fields: [fileId], references: [id], onDelete: SetNull)
 
   @@index([caseId])
@@ -602,7 +460,6 @@ model AuditLog {
 
   tenant        Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   relatedTenant Tenant? @relation("AuditRelatedTenant", fields: [relatedTenantId], references: [id])
-  user          User?   @relation(fields: [userId], references: [id])
 
   @@index([tenantId])
   @@index([relatedTenantId])
@@ -632,7 +489,6 @@ model Webhook {
   updatedAt  DateTime @updatedAt @map("updated_at")
 
   tenant  Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  creator User?   @relation(fields: [createdBy], references: [id])
 
   @@unique([tenantId, url])
   @@index([tenantId])
@@ -659,7 +515,6 @@ model Integration {
   updatedAt   DateTime  @updatedAt @map("updated_at")
 
   tenant  Tenant? @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  creator User?   @relation(fields: [createdBy], references: [id])
 
   @@index([tenantId])
   @@index([type])
@@ -776,37 +631,6 @@ model ServiceRetentionPolicy {
 
 // ─── Partner API Key Management ───────────────────────────────────────────────
 
-model ApiKey {
-  id          String    @id @default(uuid()) @db.Uuid
-  tenantId    String    @map("tenant_id") @db.Uuid
-  oauthClientId String?  @map("oauth_client_id") @db.Uuid
-  name        String                                    /// Human label ("Police Desk Integration")
-  keyPrefix   String    @map("key_prefix")              /// First 20 chars of raw key for identification
-  keyHash     String    @unique @map("key_hash")        /// SHA-256 of the full raw key
-  scopes      String[]  @default([])                    /// ["cases:read", "referrals:read", ...]
-  isActive    Boolean   @default(true) @map("is_active")
-  expiresAt   DateTime? @map("expires_at")
-  lastUsedAt  DateTime? @map("last_used_at")
-  lastUsedIp  String?   @map("last_used_ip")
-  createdBy   String    @map("created_by") @db.Uuid
-  revokedAt   DateTime? @map("revoked_at")
-  revokedBy   String?   @map("revoked_by") @db.Uuid
-  metadata    Json?                                     /// Optional partner metadata
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
-
-  tenant      Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  oauthClient OAuthClient? @relation(fields: [oauthClientId], references: [id], onDelete: SetNull)
-  creator  User   @relation("ApiKeyCreator", fields: [createdBy], references: [id])
-  revoker  User?  @relation("ApiKeyRevoker", fields: [revokedBy], references: [id])
-
-  @@index([tenantId])
-  @@index([oauthClientId])
-  @@index([keyHash])
-  @@index([isActive, expiresAt])
-  @@map("api_keys")
-}
-
 model AuditOutbox {
   id                   String    @id @default(uuid()) @db.Uuid
   tenantId             String    @map("tenant_id") @db.Uuid
@@ -865,7 +689,6 @@ model ChatParticipant {
   isArchived         Boolean   @default(false) @map("is_archived")
 
   conversation  ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  user          User             @relation("ChatParticipantUser", fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([conversationId, userId])                              // one row per user per conversation
   @@index([userId, conversationId])
@@ -893,7 +716,6 @@ model ChatMessage {
   createdAt        DateTime  @default(now()) @map("created_at")
 
   conversation  ChatConversation   @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  sender        User               @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Restrict)
   replyTo       ChatMessage?       @relation("ChatMessageReply", fields: [replyToId], references: [id])
   replies       ChatMessage[]      @relation("ChatMessageReply")
   attachments   ChatAttachment[]
@@ -971,144 +793,4 @@ enum ChatOutboxStatus {
 }
 
 // ─── OAuth2 / OIDC (node-oidc-provider) ────────────────────────────────────
-
-/// Generic storage for all node-oidc-provider artefacts
-/// (Session, Grant, AuthorizationCode, AccessToken, RefreshToken,
-///  DeviceCode, Interaction, ReplayDetection, PushedAuthorizationRequest, BackchannelAuthenticationRequest).
-/// The `model_name` field carries the artefact type so one table serves all.
-model OidcPayload {
-  id          String    @id @db.VarChar(255)
-  modelName   String    @map("model_name") @db.VarChar(64)
-  payload     Json
-  grantId     String?   @map("grant_id") @db.VarChar(255)
-  userCode    String?   @map("user_code") @db.VarChar(255)
-  uid         String?   @db.VarChar(255)
-  expiresAt   DateTime? @map("expires_at")
-  consumedAt  DateTime? @map("consumed_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-
-  @@index([grantId])
-  @@index([userCode])
-  @@index([uid])
-  @@index([modelName, expiresAt])
-  @@map("oidc_payloads")
-}
-
-/// OAuth2 clients registered in the system (first-party and third-party).
-/// The library reads clients dynamically via `findAccount`; we store them here
-/// so platform admins can CRUD them.
-model OAuthClient {
-  id                     String   @id @default(uuid()) @db.Uuid
-  /// client_id sent in OAuth flows — must be globally unique
-  clientId               String   @unique @map("client_id") @db.VarChar(255)
-  /// AES-256-GCM encrypted ciphertext of the client secret (null for public clients)
-  clientSecretCiphertext String?  @map("client_secret_ciphertext") @db.Text
-  /// Human-readable name shown on the consent screen
-  name                   String   @db.VarChar(255)
-  /// Restrict this client to one tenant (null = platform-level / cross-tenant)
-  tenantId               String?  @map("tenant_id") @db.Uuid
-  /// JSON array of allowed redirect URIs
-  redirectUris           Json     @map("redirect_uris")
-  /// JSON array of allowed grant types
-  grantTypes             Json     @map("grant_types")
-  /// JSON array of allowed response types
-  responseTypes          Json     @map("response_types")
-  /// Space-separated allowed scopes (e.g. "openid profile email")
-  scope                  String   @db.Text
-  tokenEndpointAuthMethod String  @default("client_secret_basic") @map("token_endpoint_auth_method") @db.VarChar(64)
-  /// Target resource API audience this client is authorized to request (e.g. "https://cases.iacms.gov/api")
-  targetAudience         String?  @map("target_audience") @db.VarChar(255)
-  isActive               Boolean  @default(true) @map("is_active")
-  createdAt              DateTime @default(now()) @map("created_at")
-  updatedAt              DateTime @updatedAt @map("updated_at")
-
-  consents             OAuthConsent[]
-  tenant               Tenant?               @relation(fields: [tenantId], references: [id], onDelete: SetNull)
-  apiKeys              ApiKey[]
-  userApplicationRoles UserApplicationRole[]
-
-  @@index([tenantId])
-  @@index([isActive])
-  @@map("oauth_clients")
-}
-
-/// Records which scopes a user has granted to a specific OAuth client.
-/// Used by the interaction controller to skip the consent screen on repeat visits.
-model OAuthConsent {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @map("user_id") @db.Uuid
-  clientId  String   @map("client_id") @db.Uuid   /// FK → OAuthClient.id
-  scopes    String   @db.Text                       /// space-separated granted scopes
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
-
-  user   User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  client OAuthClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, clientId])
-  @@index([userId])
-  @@index([clientId])
-  @@map("oauth_consents")
-}
-
-/// Social and enterprise OAuth identity providers configured for SSO.
-model OAuthProvider {
-  id              String   @id @default(uuid()) @db.Uuid
-  tenantId        String?  @map("tenant_id") @db.Uuid
-  provider        String   @db.VarChar(64) // 'google' | 'microsoft' | 'github' | 'saml'
-  clientId        String   @map("client_id") @db.VarChar(255)
-  clientSecretEnc String   @map("client_secret_enc") @db.Text // AES-256-GCM encrypted
-  scopes          String[] @default([])
-  isActive        Boolean  @default(true) @map("is_active")
-  config          Json?    // SAML metadata URL, Microsoft tenant ID, etc.
-  createdAt       DateTime @default(now()) @map("created_at")
-  updatedAt       DateTime @updatedAt @map("updated_at")
-
-  tenant              Tenant?             @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  federatedIdentities FederatedIdentity[]
-
-  @@index([tenantId])
-  @@index([isActive])
-  @@map("oauth_providers")
-}
-
-/// Links a user account to an external social/federated identity.
-model FederatedIdentity {
-  id         String   @id @default(uuid()) @db.Uuid
-  userId     String   @map("user_id") @db.Uuid
-  providerId String   @map("provider_id") @db.Uuid
-  externalId String   @map("external_id") @db.VarChar(255) // 'sub' or immutable id from upstream IdP
-  email      String?  @db.VarChar(255) // Reference email at time of link; never used to auto-link
-  createdAt  DateTime @default(now()) @map("created_at")
-
-  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  provider OAuthProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
-
-  @@unique([providerId, externalId])
-  @@index([userId])
-  @@map("federated_identities")
-}
-
-/// Binds a user to an explicit role within a specific OAuth client application / project.
-/// Enforces zero-leakage cross-project role isolation (e.g., User is admin in Project B, but has no role in IACMS).
-model UserApplicationRole {
-  id            String       @id @default(uuid()) @db.Uuid
-  userId        String       @map("user_id") @db.Uuid
-  oauthClientId String       @map("oauth_client_id") @db.Uuid
-  roleId        String       @map("role_id") @db.Uuid
-  assignedBy    String?      @map("assigned_by") @db.Uuid
-  assignedAt    DateTime     @default(now()) @map("assigned_at")
-  expiresAt     DateTime?    @map("expires_at")
-
-  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  oauthClient OAuthClient @relation(fields: [oauthClientId], references: [id], onDelete: Cascade)
-  role        Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  assigner    User?       @relation("AppRoleAssigner", fields: [assignedBy], references: [id])
-
-  @@unique([userId, oauthClientId, roleId])
-  @@index([userId])
-  @@index([oauthClientId])
-  @@index([roleId])
-  @@map("user_application_roles")
-}
 

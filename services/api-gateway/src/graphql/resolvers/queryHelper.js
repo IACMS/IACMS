@@ -6,6 +6,7 @@
  * scoping, cost calculation, and auditing logic is preserved.
  */
 import { buildPrismaQuery } from '../../engine/queryBuilder.js';
+import directoryDb from '../../config/database.js';
 
 import { writeAuditRecord } from '../../engine/auditWriter.js';
 import { getAllowlist } from '../../engine/allowlists/index.js';
@@ -119,7 +120,7 @@ export async function executeEntityQuery(entity, args, context, info) {
     pagination: args.pagination ?? { limit: 20, offset: 0 },
   };
 
-  const { prismaModel, args: prismaArgs, countArgs } = buildPrismaQuery(query, tenantId);
+  const { prismaModel, args: prismaArgs, countArgs, people, selectedTopFields } = buildPrismaQuery(query, tenantId);
 
   const result = await prisma.$transaction(async (tx) => {
     // Inject tenant context for RLS
@@ -138,6 +139,8 @@ export async function executeEntityQuery(entity, args, context, info) {
 
     return { data, total };
   });
+
+  await fillPeople(result.data, people, selectedTopFields);
 
   const executionTimeMs = Date.now() - startTime;
   const limit = query.pagination?.limit ?? 20;
@@ -174,4 +177,34 @@ export async function executeMetrics(args, context) {
     ...result.data[0],
     meta: { executionTimeMs, requestId },
   };
+}
+
+/**
+ * Person relations of a partner query: names from the IACMS directory (identity_projection), restricted to the
+ * fields the partner asked for. A subject without a directory row (e.g. another partner machine) gives null fields.
+ * Id columns that were only selected for this are removed again.
+ */
+export async function fillPeople(rows, people, selectedTopFields = [], db = directoryDb) {
+  const relations = Object.entries(people ?? {});
+  if (!relations.length || !rows.length) return rows;
+  const ids = new Set();
+  for (const row of rows) for (const [, { idField }] of relations) if (typeof row[idField] === 'string') ids.add(row[idField]);
+  const found = ids.size
+    ? await db.identityProjection.findMany({
+      where: { subjectId: { in: [...ids].filter((id) => /^[0-9a-f-]{36}$/i.test(id)) } },
+      select: { subjectId: true, firstName: true, lastName: true, email: true },
+      orderBy: { projectedAt: 'desc' },
+    })
+    : [];
+  const byId = new Map();
+  for (const p of found) if (!byId.has(p.subjectId)) byId.set(p.subjectId, p);
+  for (const row of rows) {
+    for (const [relation, { idField, fields }] of relations) {
+      const id = row[idField];
+      const person = id ? byId.get(id) : null;
+      row[relation] = id ? Object.fromEntries(fields.map((f) => [f, person?.[f] ?? null])) : null;
+    }
+    for (const [, { idField }] of relations) if (!selectedTopFields.includes(idField)) delete row[idField];
+  }
+  return rows;
 }

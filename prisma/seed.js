@@ -14,7 +14,6 @@
  */
 
 import { PrismaClient } from '@prisma/client';
-import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { readFileSync } from 'fs';
 import path from 'path';
@@ -101,78 +100,10 @@ const TENANTS = [
   },
 ];
 
-const ROLE_TENANT_ADMIN_ID = '55555555-5555-5555-5555-555555555555';
-const ROLE_SYSTEM_ADMIN_ID = '99999999-9999-9999-9999-999999999991';
-const ROLE_CASE_MANAGER_ID = '66666666-6666-6666-6666-666666666666';
-const ROLE_VIEWER_ID = '77777777-7777-7777-7777-777777777777';
-
 const FIXTURE_WORKFLOW_ID = '88888888-8888-8888-8888-888888888888';
 const FIXTURE_TENANT_ID = TENANTS[0].id;
 
-const permissions = [
-  { resource: 'cases', action: 'create', description: 'Create new cases' },
-  { resource: 'cases', action: 'read', description: 'View cases' },
-  { resource: 'cases', action: 'update', description: 'Update cases' },
-  { resource: 'cases', action: 'delete', description: 'Delete cases' },
-  { resource: 'cases', action: 'assign', description: 'Assign cases to users' },
-  { resource: 'cases', action: 'close', description: 'Close cases' },
-  { resource: 'users', action: 'create', description: 'Create users' },
-  { resource: 'users', action: 'read', description: 'View users' },
-  { resource: 'users', action: 'update', description: 'Update users' },
-  { resource: 'users', action: 'delete', description: 'Delete users' },
-  { resource: 'roles', action: 'create', description: 'Create roles' },
-  { resource: 'roles', action: 'read', description: 'View roles' },
-  { resource: 'roles', action: 'update', description: 'Update roles' },
-  { resource: 'roles', action: 'delete', description: 'Delete roles' },
-  { resource: 'roles', action: 'assign', description: 'Assign roles to users' },
-  { resource: 'workflows', action: 'create', description: 'Create workflows' },
-  { resource: 'workflows', action: 'read', description: 'View workflows' },
-  { resource: 'workflows', action: 'update', description: 'Update workflows' },
-  { resource: 'workflows', action: 'delete', description: 'Delete workflows' },
-  { resource: 'audit', action: 'read', description: 'View audit logs' },
-  { resource: 'tenants', action: 'read', description: 'View tenants' },
-  { resource: 'tenants', action: 'update', description: 'Update tenant settings' },
-  { resource: 'platform', action: 'manage_tenants', description: 'Register organizations / platform operations' },
-  { resource: 'referrals', action: 'read', description: 'View referrals involving own tenant' },
-  { resource: 'referrals', action: 'create', description: 'Create outbound case referrals' },
-  { resource: 'referrals', action: 'update', description: 'Accept or reject incoming referrals' },
-  { resource: 'file', action: 'read', description: 'View and download files' },
-  { resource: 'file', action: 'upload', description: 'Upload files (single, batch, chunked)' },
-  { resource: 'file', action: 'delete', description: 'Soft-delete files' },
-  { resource: 'file', action: 'admin', description: 'Cross-service file admin (list all services)' },
-  // Partner API key management — tenant_admin only
-  { resource: 'apiKeys', action: 'create', description: 'Create partner API keys' },
-  { resource: 'apiKeys', action: 'read',   description: 'List partner API keys' },
-  { resource: 'apiKeys', action: 'revoke', description: 'Revoke partner API keys' },
-  { resource: 'apiKeys', action: 'rotate', description: 'Rotate partner API keys' },
-];
-
-function platformAdminPermissionKeys() {
-  return permissions
-    .filter(p => !['cases', 'workflows', 'referrals'].includes(p.resource))
-    .map(p => `${p.resource}:${p.action}`);
-}
-
-const rolePermissions = {
-  system_admin: platformAdminPermissionKeys(),
-  tenant_admin: permissions
-    .filter(p => p.resource !== 'platform' && !(p.resource === 'file' && p.action === 'admin'))
-    .map(p => `${p.resource}:${p.action}`),
-  case_manager: [
-    'cases:create', 'cases:read', 'cases:update', 'cases:assign', 'cases:close',
-    'users:read', 'workflows:read', 'audit:read', 'tenants:read',
-    'referrals:read', 'referrals:create', 'referrals:update',
-    'file:read', 'file:upload', 'file:delete',
-  ],
-  viewer: [
-    'cases:read', 'users:read', 'workflows:read', 'tenants:read', 'referrals:read', 'file:read',
-  ],
-  intake_specialist: [
-    'cases:create', 'cases:read', 'cases:update', 'workflows:read', 'tenants:read',
-    'referrals:read', 'referrals:create', 'referrals:update',
-    'file:read', 'file:upload', 'file:delete',
-  ],
-};
+// Permissions and roles live in IAM (scripts/iam/catalog.js publishes the IACMS catalogue and role templates).
 
 function uuid() {
   return crypto.randomUUID();
@@ -215,13 +146,8 @@ async function clearDatabase() {
     prisma.webhook.deleteMany(),
     prisma.integration.deleteMany(),
     prisma.caseSequence.deleteMany(),
-    prisma.userRole.deleteMany(),
-    prisma.rolePermission.deleteMany(),
     prisma.identityProjection.deleteMany(),
-    prisma.user.deleteMany(),
     prisma.department.deleteMany(),
-    prisma.role.deleteMany(),
-    prisma.permission.deleteMany(),
     prisma.tenant.deleteMany(),
   ]);
   console.log('✅ Database cleared\n');
@@ -326,34 +252,6 @@ async function main() {
 
   await clearDatabase();
 
-  console.log('Creating permissions...');
-  const createdPermissions = await Promise.all(
-    permissions.map(perm => prisma.permission.create({ data: perm }))
-  );
-  console.log(`✅ Created ${createdPermissions.length} permissions\n`);
-
-  console.log('Creating global roles...');
-  await prisma.role.create({ data: { id: ROLE_TENANT_ADMIN_ID, tenantId: null, name: 'tenant_admin', description: 'Tenant administrator', isSystemRole: true, isActive: true } });
-  await prisma.role.create({ data: { id: ROLE_SYSTEM_ADMIN_ID, tenantId: null, name: 'system_admin', description: 'Platform operator', isSystemRole: true, isActive: true } });
-  await prisma.role.create({ data: { id: ROLE_CASE_MANAGER_ID, tenantId: null, name: 'case_manager', description: 'Can manage cases and assignments', isSystemRole: true, isActive: true } });
-  await prisma.role.create({ data: { id: ROLE_VIEWER_ID, tenantId: null, name: 'viewer', description: 'Read-only access to cases', isSystemRole: true, isActive: true } });
-
-  async function assignPermissionsToRole(roleId, keys) {
-    for (const key of keys) {
-      const [resource, action] = key.split(':');
-      const permission = createdPermissions.find(p => p.resource === resource && p.action === action);
-      if (!permission) continue;
-      await prisma.rolePermission.create({ data: { roleId, permissionId: permission.id } });
-    }
-  }
-
-  await assignPermissionsToRole(ROLE_SYSTEM_ADMIN_ID, rolePermissions.system_admin);
-  await assignPermissionsToRole(ROLE_TENANT_ADMIN_ID, rolePermissions.tenant_admin);
-  await assignPermissionsToRole(ROLE_CASE_MANAGER_ID, rolePermissions.case_manager);
-  await assignPermissionsToRole(ROLE_VIEWER_ID, rolePermissions.viewer);
-
-  console.log('✅ Global roles created\n');
-
   console.log('Creating platform tenant & admin user...');
   await prisma.tenant.create({
     data: {
@@ -367,36 +265,11 @@ async function main() {
     },
   });
 
-  const seedPassword = process.env.SEED_DEFAULT_PASSWORD || process.env.SEED_ADMIN_PASSWORD || process.env.SEED_PASSWORD || 'password123';
-  const passwordHash = await bcrypt.hash(seedPassword, 10);
-  const platformUser = await prisma.user.create({
-    data: {
-      id: SYSTEM_USER_ID,
-      tenantId: PLATFORM_TENANT_ID,
-      email: 'platform.admin@iacms.gov.example',
-      username: 'platform.admin',
-      passwordHash,
-      firstName: 'Platform',
-      lastName: 'Administrator',
-      isActive: true,
-      isEmailVerified: true,
-      mustChangePassword: process.env.SEED_ADMIN_MUST_CHANGE_PASSWORD === 'true',
-      lastLogin: daysAgo(1),
-    },
-  });
-  await prisma.userRole.create({
-    data: { userId: platformUser.id, roleId: ROLE_SYSTEM_ADMIN_ID, assignedBy: platformUser.id },
-  });
+  // People are IAM accounts; IACMS keeps only its directory copy (names, department). Locally the IAM directory sync
+  // replaces these rows for agencies that subscribe to the IACMS API.
+  const platformUser = { id: SYSTEM_USER_ID, tenantId: PLATFORM_TENANT_ID, email: 'platform.admin@iacms.gov.example', firstName: 'Platform', lastName: 'Administrator' };
   await prisma.identityProjection.create({
-    data: {
-      subjectId: platformUser.id,
-      tenantId: platformUser.tenantId,
-      email: platformUser.email,
-      firstName: platformUser.firstName,
-      lastName: platformUser.lastName,
-      isActive: true,
-      iamVersion: 1,
-    },
+    data: { subjectId: platformUser.id, tenantId: platformUser.tenantId, email: platformUser.email, username: 'platform.admin', firstName: platformUser.firstName, lastName: platformUser.lastName, isActive: true },
   });
   console.log('✅ Platform tenant (ADMIN) created\n');
 
@@ -412,7 +285,7 @@ async function main() {
         description: t.description,
         config: { timezone: 'UTC', dateFormat: 'YYYY-MM-DD', caseNumberPrefix: t.casePrefix, intakeSlaDays: 5 },
         isActive: true,
-        registeredByUserId: platformUser.id,
+        registeredByUserId: null,
       },
     });
 
@@ -427,73 +300,49 @@ async function main() {
   }
   console.log(`✅ Created ${TENANTS.length} operational tenants with multi-department structure\n`);
 
-  console.log('Creating tenant users bound to explicit departments...');
+  console.log('Creating the staff directory (IAM accounts are created in IAM)...');
   const usersByTenant = new Map();
   const seededUsers = [];
 
   for (const tenant of TENANTS) {
-    const intakeRole = await prisma.role.create({
-      data: {
-        tenantId: tenant.id,
-        name: 'intake_specialist',
-        description: 'Creates cases and prepares intake packages for review',
-        isSystemRole: false,
-        isActive: true,
-      },
-    });
-    await assignPermissionsToRole(intakeRole.id, rolePermissions.intake_specialist);
-
     const depts = departmentsByTenant.get(tenant.id) ?? [];
     const staff = [
-      { local: 'admin', first: 'Dana', last: 'Reed', roles: [ROLE_TENANT_ADMIN_ID], deptId: depts[0]?.id },
-      { local: 'supervisor', first: 'Noah', last: 'Brooks', roles: [ROLE_CASE_MANAGER_ID], deptId: depts[1]?.id },
-      { local: 'intake', first: 'Maya', last: 'Patel', roles: [intakeRole.id], deptId: depts[0]?.id },
-      { local: 'case.manager1', first: 'Ethan', last: 'Kim', roles: [ROLE_CASE_MANAGER_ID], deptId: depts[1]?.id },
-      { local: 'case.manager2', first: 'Sara', last: 'Lopez', roles: [ROLE_CASE_MANAGER_ID], deptId: depts[2]?.id ?? depts[1]?.id },
-      { local: 'viewer', first: 'Ivy', last: 'Chen', roles: [ROLE_VIEWER_ID], deptId: depts[0]?.id },
+      { local: 'admin', first: 'Dana', last: 'Reed', role: 'agency_admin', deptId: depts[0]?.id },
+      { local: 'supervisor', first: 'Noah', last: 'Brooks', role: 'case_manager', deptId: depts[1]?.id },
+      { local: 'intake', first: 'Maya', last: 'Patel', role: 'intake_specialist', deptId: depts[0]?.id },
+      { local: 'case.manager1', first: 'Ethan', last: 'Kim', role: 'case_manager', deptId: depts[1]?.id },
+      { local: 'case.manager2', first: 'Sara', last: 'Lopez', role: 'case_manager', deptId: depts[2]?.id ?? depts[1]?.id },
+      { local: 'viewer', first: 'Ivy', last: 'Chen', role: 'viewer', deptId: depts[0]?.id },
     ];
 
     const tenantUsers = [];
     for (const s of staff) {
-      const email = makeEmail(tenant.code, s.local);
-      const user = await prisma.user.create({
-        data: {
-          tenantId: tenant.id,
-          departmentId: s.deptId ?? null,
-          email,
-          username: `${tenant.code.toLowerCase().replace(/-/g, '_')}_${s.local.replace(/\./g, '_')}`,
-          passwordHash,
-          firstName: s.first,
-          lastName: s.last,
-          isActive: true,
-          isEmailVerified: true,
-          mustChangePassword: process.env.SEED_ADMIN_MUST_CHANGE_PASSWORD === 'true',
-          lastLogin: hoursAgo(Math.floor(Math.random() * 5) + 1),
-        },
-      });
-      for (const roleId of s.roles) {
-        await prisma.userRole.create({
-          data: { userId: user.id, roleId, assignedBy: platformUser.id },
-        });
-      }
+      const user = {
+        id: uuid(),
+        tenantId: tenant.id,
+        departmentId: s.deptId ?? null,
+        email: makeEmail(tenant.code, s.local),
+        firstName: s.first,
+        lastName: s.last,
+      };
       await prisma.identityProjection.create({
         data: {
           subjectId: user.id,
           tenantId: user.tenantId,
           email: user.email,
+          username: `${tenant.code.toLowerCase().replace(/-/g, '_')}_${s.local.replace(/\./g, '_')}`,
           firstName: user.firstName,
           lastName: user.lastName,
-          departmentId: user.departmentId ?? null,
+          departmentId: user.departmentId,
           isActive: true,
-          iamVersion: 1,
         },
       });
       tenantUsers.push(user);
-      seededUsers.push({ tenantCode: tenant.code, email, password: 'password123', roles: s.roles });
+      seededUsers.push({ tenantCode: tenant.code, email: user.email, role: s.role });
     }
     usersByTenant.set(tenant.id, tenantUsers);
   }
-  console.log('✅ Staff users assigned to explicit departments\n');
+  console.log('Staff directory rows created (departments included).');
 
   console.log('Creating workflows (5 templates per tenant)...');
   const workflowsByTenant = new Map();
@@ -954,50 +803,18 @@ async function main() {
   }
   console.log('Service retention policies seeded.');
 
-  // ── Seed Official IACMS Portal OAuth Client ──
-  await prisma.oAuthClient.upsert({
-    where: { clientId: 'iacms_portal' },
-    update: {
-      name: 'IACMS Case Management Portal',
-      redirectUris: ['http://localhost:5173/auth/callback', 'http://localhost:3000/auth/callback'],
-      grantTypes: ['authorization_code', 'refresh_token'],
-      responseTypes: ['code'],
-      scope: 'openid profile email roles cases:read cases:create cases:update files:read files:upload',
-      targetAudience: 'https://cases.iacms.gov/api',
-      tokenEndpointAuthMethod: 'none',
-      isActive: true,
-    },
-    create: {
-      clientId: 'iacms_portal',
-      name: 'IACMS Case Management Portal',
-      redirectUris: ['http://localhost:5173/auth/callback', 'http://localhost:3000/auth/callback'],
-      grantTypes: ['authorization_code', 'refresh_token'],
-      responseTypes: ['code'],
-      scope: 'openid profile email roles cases:read cases:create cases:update files:read files:upload',
-      targetAudience: 'https://cases.iacms.gov/api',
-      tokenEndpointAuthMethod: 'none',
-      isActive: true,
-    },
-  });
-  console.log('Official iacms_portal OAuth client seeded.');
-
-  console.log('═'.repeat(60));
   console.log('🎉 Database updated! All case actions and workflow step transitions are UNBLOCKED.\n');
-  console.log('Login Credentials (all passwords are "password123")');
-  console.log('─'.repeat(60));
-  console.log('ADMIN — IACMS Platform (system operators only)');
-  console.log(`  ${platformUser.email}  —  tenantCode: ADMIN  —  role: system_admin\n`);
+  console.log('Sign-in is IAM\'s: create these people in IAM (or invite them to the agency organizations) and give');
+  console.log('them the IACMS roles shown; see docs/IAM_LOCAL_SETUP.md. The rows below are IACMS directory data only.');
+  console.log('-'.repeat(60));
   for (const tenant of TENANTS) {
-    console.log(`${tenant.code} — ${tenant.name}`);
+    console.log(`${tenant.code} - ${tenant.name}`);
     const depts = departmentsByTenant.get(tenant.id) ?? [];
     console.log(`  Departments (${depts.length}): ${depts.map(d => d.name).join(', ')}`);
-    const tenantUsers = seededUsers.filter(u => u.tenantCode === tenant.code);
-    for (const u of tenantUsers) {
-      console.log(`  - ${u.email}`);
-    }
+    for (const u of seededUsers.filter(x => x.tenantCode === tenant.code)) console.log(`  - ${u.email}  (${u.role})`);
     console.log('');
   }
-  console.log('═'.repeat(60));
+  console.log('='.repeat(60));
 }
 
 main()

@@ -109,13 +109,15 @@ progress, `[x]` done.
       from body, unscoped reads).
 
 ### P4 Database
-- [ ] Drop the foreign keys from IACMS tables to `users`. Actor columns (`created_by`, `actor_id`, `assigned_by`, …)
+- [x] Drop the foreign keys from IACMS tables to `users` (migration `20261215130000`). Actor columns (`created_by`, `actor_id`, `assigned_by`, …)
       become text: they hold an IAM subject, a user id or a machine client id (`c_…`, partner mutations). Replace `assignee`, `creator`,
       `actor`, `uploader`, `sender`, … includes with a directory lookup on `identity_projection`.
-- [ ] Remove the IAM-owned models from `prisma/schema.prisma` (`User`, `Role`, `Permission`, `RolePermission`,
+- [x] Remove the IAM-owned models from `prisma/schema.prisma` (`User`, `Role`, `Permission`, `RolePermission`,
       `UserRole`, `ApiKey`, `OidcPayload`, `OAuth*`, `FederatedIdentity`, `UserApplicationRole`, `iam_*`,
       `identity_event_outbox`). Dropping the tables is a separate, later migration, run after the production cutover.
-- [ ] `identity_projection`: profile + department per (user, agency). Seed rewritten.
+- [x] `identity_projection`: profile + department per (user, agency). Seed rewritten (no accounts, roles or OAuth
+      clients; staff are directory rows). Person objects in responses: `shared/iam/people.js` (`peopleInResponses`,
+      `attachPeople`); partner GraphQL person relations read the directory too.
 
 ### P5 Remove iam-service
 - [ ] Delete `services/iam-service`. Update the compose files (dev and prod), CI, the root workspaces, `.env.example`
@@ -151,3 +153,5 @@ progress, `[x]` done.
 - 2026-12-15: P3 done. Services keep reading `x-user-*`/`x-tenant-id` headers, but `iamServiceAuth` strips the caller's and
   writes them from the verified token. file-service checks IAM permissions only (no scope or role-name shortcuts).
   Old shared auth modules (verifyOAuthToken, requireInternalRequest, gatewayIdentity, …) go with iam-service in P5.
+- 2026-12-15: P4 done. All migrations apply to an empty Postgres; the remaining drift is the v1 identity tables (dropped after
+  cutover) and older trigram/file-FK differences. SQL role keys verified equal to the v1→v2 tool's keys. Seed runs.

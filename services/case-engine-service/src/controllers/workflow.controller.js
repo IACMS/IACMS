@@ -118,7 +118,7 @@ export async function getWorkflows(req, res, next) {
         ...(key && { key }),
         ...(dept ? { OR: [{ departmentId: null }, { departmentId: dept }] } : {}),
       },
-      include: { creator: true },
+      include: {  },
       orderBy: [{ key: 'asc' }, { version: 'desc' }],
     });
     res.json({ workflows });
@@ -222,7 +222,7 @@ export async function createWorkflow(req, res, next) {
         definition: req.body.definition ?? null,
         createdBy: createdBy || null,
       },
-      include: { creator: true },
+      include: {  },
     });
     await eventBus.publish(TOPICS.AUDIT_LOG, {
       tenantId: tenant,

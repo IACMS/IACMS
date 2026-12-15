@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import { errorHandler } from '../../../shared/middleware/errorHandler.js';
 import Logger from '../../../shared/common/logger.js';
 import { iamServiceAuth } from '../../../shared/iam/service.js';
+import { peopleInResponses, PERSON_FIELDS } from '../../../shared/iam/people.js';
 import prisma from './config/database.js';
 
 // Route imports
@@ -51,6 +52,8 @@ app.get('/health/ready', (req, res) => {
 
 // Every request carries an IAM access token for the IACMS API; identity comes from the verified token only.
 app.use(iamServiceAuth({ prisma }));
+// People (sender, participants' user, …) come from the IACMS directory, filled into every JSON response.
+app.use(peopleInResponses(prisma, { fields: { ...PERSON_FIELDS, userId: 'user' } }));
 
 // ── Routes ──────────────────────────────────────────────────────────────
 app.use('/conversations', conversationRoutes);

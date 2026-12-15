@@ -1,4 +1,5 @@
 import prisma from '../../config/database.js';
+import { attachPeople } from '../../../../../shared/iam/people.js';
 import { ForbiddenError, NotFoundError, ValidationError, ConflictError } from '../../../../../shared/common/errors.js';
 
 /**
@@ -11,16 +12,6 @@ export async function listParticipants({ conversationId }) {
       leftAt: null,
     },
     include: {
-      user: {
-        select: {
-          id: true,
-          firstName: true,
-          lastName: true,
-          username: true,
-          email: true,
-          isActive: true,
-        },
-      },
     },
     orderBy: { joinedAt: 'asc' },
   });
@@ -61,9 +52,6 @@ export async function addParticipant({ conversationId, actorParticipant, userId 
         isMuted: false,
       },
       include: {
-        user: {
-          select: { id: true, firstName: true, lastName: true, username: true },
-        },
       },
     });
   }
@@ -92,9 +80,6 @@ export async function addParticipant({ conversationId, actorParticipant, userId 
         role: 'MEMBER',
       },
       include: {
-        user: {
-          select: { id: true, firstName: true, lastName: true, username: true },
-        },
       },
     });
 
@@ -138,14 +123,12 @@ export async function removeParticipant({ conversationId, actorParticipant, targ
     where: {
       conversationId_userId: { conversationId, userId: targetUserId },
     },
-    include: {
-      user: { select: { id: true, firstName: true, lastName: true } },
-    },
   });
 
   if (!target || target.leftAt) {
     throw new NotFoundError('User is not an active member of this conversation');
   }
+  await attachPeople(prisma, target, { fields: { userId: 'user' } }); // name for the system message
 
   // Admins cannot remove other admins or the owner
   if (isAdmin && !isSelf && ['ADMIN', 'OWNER'].includes(target.role)) {
